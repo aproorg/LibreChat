@@ -3889,6 +3889,16 @@ export function createMessageMethods(
         await query.lean<IMessage[]>(),
         typeof filter.user === 'string' ? filter.user : undefined,
       );
+      /** Drop null/undefined holes from array `content`. The streaming content
+       *  aggregator builds parts by index and yields a sparse array; an interrupted
+       *  run can persist a hole that serializes to `null`. Downstream formatters
+       *  (e.g. formatAgentMessages) read `part.type` and crash on it, so cleaning on
+       *  read neutralizes both already-corrupted rows and any future ones. */
+      for (const row of rows) {
+        if (Array.isArray(row.content)) {
+          row.content = row.content.filter((part) => part != null);
+        }
+      }
       if (witness) for (const row of rows) observe(row, witness);
       if (history) rows.forEach(redactCheckpoint);
       return rows;
