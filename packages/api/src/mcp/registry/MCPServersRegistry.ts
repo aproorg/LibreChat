@@ -146,6 +146,7 @@ const ADMIN_CONFIGURABLE_FIELDS = [
   'toolFilter',
   'omitEmptyOptionalArgs',
   'serverInstructions',
+  'deferLoading',
   'customUserVars',
   'timeout',
   'sseReadTimeout',

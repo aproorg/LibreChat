@@ -151,6 +151,7 @@ export function AgentPanelProvider({
           consumeOnly: serverConfig?.consumeOnly,
           support_contact: serverConfig?.support_contact,
           owner_contact: serverConfig?.owner_contact,
+          deferLoading: serverData.deferLoading ?? serverConfig?.deferLoading,
         });
       }
     }
@@ -190,6 +191,7 @@ export function AgentPanelProvider({
         consumeOnly: serverConfig?.consumeOnly,
         support_contact: serverConfig?.support_contact,
         owner_contact: serverConfig?.owner_contact,
+        deferLoading: serverConfig?.deferLoading,
       });
     }
 

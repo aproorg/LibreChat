@@ -1105,6 +1105,10 @@ actions:
 #     # calling the server. Helps when models pad unused optional fields with "" and the server
 #     # rejects empty values. Defaults to false (pass-through).
 #     # omitEmptyOptionalArgs: false
+#     # deferLoading: true  # Defer every tool from this server by default: the model receives the
+#     #                     # `tool_search` tool plus a name-only listing instead of each tool's full
+#     #                     # schema. Saves context on large tool sets. A per-agent tool toggle overrides
+#     #                     # this. Requires the `deferred_tools` agent capability to be enabled.
 #   coordinated-oauth:
 #     type: streamable-http
 #     url: https://mcp.example.com/mcp

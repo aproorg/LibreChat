@@ -13,10 +13,10 @@ import type { AgentForm } from '~/common';
 type BooleanToolOptionKey = 'defer_loading' | 'run_in_background' | 'describe_intent';
 
 interface BooleanOptionHandlers {
-  isSet: (toolId: string) => boolean;
-  toggle: (toolId: string) => void;
-  areAllSet: (tools: AgentToolType[]) => boolean;
-  toggleAll: (tools: AgentToolType[]) => void;
+  isSet: (toolId: string, serverDefault?: boolean) => boolean;
+  toggle: (toolId: string, serverDefault?: boolean) => void;
+  areAllSet: (tools: AgentToolType[], serverDefault?: boolean) => boolean;
+  toggleAll: (tools: AgentToolType[], serverDefault?: boolean) => void;
 }
 
 interface ToolOptionsFormContext {
@@ -28,20 +28,20 @@ interface ToolOptionsFormContext {
 interface UseMCPToolOptionsReturn {
   formToolOptions: AgentToolOptions | undefined;
   setToolApprovalMode: (toolIds: readonly string[], mode?: AgentToolApprovalMode) => void;
-  isToolDeferred: (toolId: string) => boolean;
+  isToolDeferred: (toolId: string, serverDefault?: boolean) => boolean;
   isToolProgrammatic: (toolId: string) => boolean;
   isToolBackground: (toolId: string) => boolean;
   isToolIntent: (toolId: string) => boolean;
   isToolProgrammaticOnly: (toolId: string) => boolean;
-  toggleToolDefer: (toolId: string) => void;
+  toggleToolDefer: (toolId: string, serverDefault?: boolean) => void;
   toggleToolProgrammatic: (toolId: string) => void;
   toggleToolBackground: (toolId: string) => void;
   toggleToolIntent: (toolId: string) => void;
-  areAllToolsDeferred: (tools: AgentToolType[]) => boolean;
+  areAllToolsDeferred: (tools: AgentToolType[], serverDefault?: boolean) => boolean;
   areAllToolsProgrammatic: (tools: AgentToolType[]) => boolean;
   areAllToolsBackground: (tools: AgentToolType[]) => boolean;
   areAllToolsIntent: (tools: AgentToolType[]) => boolean;
-  toggleDeferAll: (tools: AgentToolType[]) => void;
+  toggleDeferAll: (tools: AgentToolType[], serverDefault?: boolean) => void;
   toggleProgrammaticAll: (tools: AgentToolType[]) => void;
   toggleBackgroundAll: (tools: AgentToolType[]) => void;
   toggleIntentAll: (tools: AgentToolType[]) => void;
@@ -50,18 +50,22 @@ interface UseMCPToolOptionsReturn {
 /**
  * Sets or clears a boolean flag on one tool's options without mutating the
  * previous objects (react-hook-form still holds them); dropping the last flag
- * removes the tool's entry entirely.
+ * removes the tool's entry entirely. A value matching `serverDefault` is
+ * expressed by clearing the explicit flag (inherit); a value differing from it
+ * is written explicitly — so with a server-level `true` default, opting out
+ * stores an explicit `false`.
  */
 export function withBooleanOption(
   options: AgentToolOptions,
   toolId: string,
   key: BooleanToolOptionKey,
   set: boolean,
+  serverDefault = false,
 ): AgentToolOptions {
   const updatedOptions: AgentToolOptions = { ...options };
   const currentToolOptions = updatedOptions[toolId];
-  if (set) {
-    updatedOptions[toolId] = { ...currentToolOptions, [key]: true };
+  if (set !== serverDefault) {
+    updatedOptions[toolId] = { ...currentToolOptions, [key]: set };
     return updatedOptions;
   }
   if (!currentToolOptions) {
@@ -145,6 +149,9 @@ export function useDeferDefault(enabled: boolean): (toolIds: readonly string[]) 
  * Read/toggle handlers for one boolean per-tool option key (single + bulk).
  * `keepOff` stores switching off as `false` instead of dropping the key, for a
  * flag an admin default would otherwise turn on again.
+ * `serverDefault` is the value inherited when no explicit flag is stored
+ * (e.g. a server-level `deferLoading` config default); an explicit flag
+ * always wins over it.
  */
 function useBooleanToolOption(
   key: BooleanToolOptionKey,
@@ -152,42 +159,46 @@ function useBooleanToolOption(
   keepOff = false,
 ): BooleanOptionHandlers {
   const write = useCallback(
-    (options: AgentToolOptions, toolId: string, set: boolean): AgentToolOptions =>
+    (options: AgentToolOptions, toolId: string, set: boolean, serverDefault = false): AgentToolOptions =>
       !set && keepOff
         ? withNativeBooleanOptOut(options, toolId, key, false)
-        : withBooleanOption(options, toolId, key, set),
+        : withBooleanOption(options, toolId, key, set, serverDefault),
     [key, keepOff],
   );
 
   const isSet = useCallback(
-    (toolId: string): boolean => formToolOptions?.[toolId]?.[key] === true,
+    (toolId: string, serverDefault = false): boolean =>
+      formToolOptions?.[toolId]?.[key] ?? serverDefault,
     [formToolOptions, key],
   );
 
   const toggle = useCallback(
-    (toolId: string) => {
+    (toolId: string, serverDefault = false) => {
       const currentOptions = getValues('tool_options') || {};
-      const set = currentOptions[toolId]?.[key] !== true;
-      setValue('tool_options', write(currentOptions, toolId, set), { shouldDirty: true });
+      const set = !(currentOptions[toolId]?.[key] ?? serverDefault);
+      setValue('tool_options', write(currentOptions, toolId, set, serverDefault), {
+        shouldDirty: true,
+      });
     },
     [getValues, setValue, key, write],
   );
 
   const areAllSet = useCallback(
-    (tools: AgentToolType[]): boolean =>
-      tools.length > 0 && tools.every((tool) => formToolOptions?.[tool.tool_id]?.[key] === true),
+    (tools: AgentToolType[], serverDefault = false): boolean =>
+      tools.length > 0 &&
+      tools.every((tool) => (formToolOptions?.[tool.tool_id]?.[key] ?? serverDefault) === true),
     [formToolOptions, key],
   );
 
   const toggleAll = useCallback(
-    (tools: AgentToolType[]) => {
+    (tools: AgentToolType[], serverDefault = false) => {
       if (tools.length === 0) {
         return;
       }
-      const set = !areAllSet(tools);
+      const set = !areAllSet(tools, serverDefault);
       let updatedOptions = getValues('tool_options') || {};
       for (const tool of tools) {
-        updatedOptions = write(updatedOptions, tool.tool_id, set);
+        updatedOptions = write(updatedOptions, tool.tool_id, set, serverDefault);
       }
       setValue('tool_options', updatedOptions, { shouldDirty: true });
     },

@@ -234,6 +234,7 @@ const getMCPTools = async (req, res) => {
           }),
           authConfig: [],
           tools: [],
+          deferLoading: serverConfig?.deferLoading === true,
         };
 
         Object.assign(server, getUserVarSetup(serverConfig));

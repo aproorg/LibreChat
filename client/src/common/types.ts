@@ -122,6 +122,8 @@ export interface MCPServerInfo {
   consumeOnly?: boolean;
   support_contact?: t.SupportContact;
   owner_contact?: t.MCPServerOwnerContact;
+  /** Server-level default: when true, this server's tools defer by default */
+  deferLoading?: boolean;
   metadata: t.TPlugin;
 }
 
