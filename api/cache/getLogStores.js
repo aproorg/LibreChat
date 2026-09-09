@@ -8,6 +8,7 @@ const {
   cacheConfig,
   sessionCache,
   standardCache,
+  flowsCache,
   violationCache,
   userPrincipalsCache,
   registerShutdownTask,
@@ -77,7 +78,7 @@ const namespaces = {
   [CacheKeys.S3_EXPIRY_INTERVAL]: standardCache(CacheKeys.S3_EXPIRY_INTERVAL, Time.THIRTY_MINUTES),
   [CacheKeys.MODEL_QUERIES]: standardCache(CacheKeys.MODEL_QUERIES),
   [CacheKeys.TTS_MESSAGES]: standardCache(CacheKeys.TTS_MESSAGES, Time.ONE_MINUTE),
-  [CacheKeys.FLOWS]: standardCache(CacheKeys.FLOWS, Time.ONE_MINUTE * 10),
+  [CacheKeys.FLOWS]: flowsCache(),
   [CacheKeys.OPENID_EXCHANGED_TOKENS]: standardCache(
     CacheKeys.OPENID_EXCHANGED_TOKENS,
     Time.TEN_MINUTES,

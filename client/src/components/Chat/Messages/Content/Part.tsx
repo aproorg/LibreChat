@@ -1,4 +1,5 @@
 import { memo } from 'react';
+import { ContentTypes } from 'librechat-data-provider';
 import { clickHouseToolInfo } from '@librechat/chat/clickhouse';
 import { Part as ChatPart, extendPartRenderers } from '@librechat/chat/components';
 import type { StoredContentPart, TAttachment } from 'librechat-data-provider';
@@ -8,6 +9,7 @@ import '~/components/Messages/Content/Error/register';
 import useAskAnswerMode from '~/hooks/Input/useAskAnswerMode';
 import { useChatApprovalHost } from './ApprovalContext';
 import { setAppApprovalHooks } from './Parts/slots';
+import ElicitationForm from './ElicitationForm';
 import './toolCallSlots';
 
 /** A paused question or tool call resumes through the chat's approval host, and a question can
@@ -21,6 +23,11 @@ setAppApprovalHooks({
  *  server with the package's card for them. */
 export const renderers: PartRenderers = extendPartRenderers({
   matchToolInfo: clickHouseToolInfo(),
+  parts: {
+    /** An MCP elicitation card (URL authorization or form) is drawn by this app. */
+    [ContentTypes.ELICITATION]: ({ part }) =>
+      part.elicitation ? <ElicitationForm {...part.elicitation} /> : null,
+  },
 });
 
 type PartProps = {
