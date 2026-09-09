@@ -1,4 +1,4 @@
-import { callerMay } from 'librechat-data-provider';
+import { callerMay, stripUiOnlyContentParts } from 'librechat-data-provider';
 import { formatAgentMessages as defaultFormatAgentMessages } from '@librechat/agents';
 import type { FiltersConfig, MessageFilterConfig } from 'librechat-data-provider';
 import type { Logger } from 'winston';
@@ -261,7 +261,7 @@ export function prepareOpenAIRunPrompt(
       format: ({ tools }) =>
         formatAgentMessages(
           stripUnresolvedToolCallParts(
-            stripActivityLabelParts(openaiMessages),
+            stripUiOnlyContentParts(stripActivityLabelParts(openaiMessages)),
           ) as unknown as FormatAgentMessagesPayload,
           {},
           tools,
@@ -396,7 +396,9 @@ export function prepareResponseRunPrompt(
       format: ({ tools, fresh }) =>
         formatResponseMessages(
           stripUnresolvedToolCallParts(
-            stripUnusableSummaryParts(stripActivityLabelParts(allMessages)),
+            stripUnusableSummaryParts(
+              stripUiOnlyContentParts(stripActivityLabelParts(allMessages)),
+            ),
           ),
           tools,
           modelBoundAgents.some(shouldReplayReasoningContent),

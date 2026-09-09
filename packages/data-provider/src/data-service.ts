@@ -3334,11 +3334,9 @@ export function previewListingVersion(
   return request.post(endpoints.listingVersions(listingId), { ...payload, dryRun: true });
 }
 /**
- * Resolves a pending MCP URL-mode elicitation flow (a `mode: 'url'`
- * `elicitation/create` acknowledgement, or a -32042 URL-exception authorization
- * continuation). `action: 'complete'` is the URL-exception "I've authorized —
- * continue" signal; both resume the same waiting `MCPManager.callTool`. URL mode
- * carries no `content`.
+ * Resolves a pending MCP form- or URL-mode elicitation flow. Form submissions use
+ * `accept` with validated field content; URL authorization can use `complete` to
+ * resume the suspended tool call.
  */
 export const respondToElicitation = (
   flowId: string,

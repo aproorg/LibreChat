@@ -80,6 +80,14 @@ import {
   ScheduledMCPBearerError,
 } from '~/schedules/bearer';
 import {
+  asElicitationFlowManager,
+  extractUrlElicitation,
+  generateElicitationFlowId,
+  isElicitationSuccess,
+  isHttpUrl,
+  toElicitResultAction,
+} from './elicitation';
+import {
   MCPAuthenticationRejectedError,
   isMCPTransportAuthenticationError,
   isAuthorizationRequired,
@@ -101,14 +109,6 @@ import {
   OboNotTrustedError,
 } from './oauth/exchange';
 import { assertToolApprovalTransportEpoch, getToolApprovalTransportCallId } from '~/tools/approval';
-import {
-  asElicitationFlowManager,
-  extractUrlElicitation,
-  generateElicitationFlowId,
-  isElicitationSuccess,
-  isHttpUrl,
-  toElicitResultAction,
-} from './elicitation';
 import { getMCPAppToolsPublicationGeneration, getMCPToolsChangedGeneration } from './toolsChanged';
 import { mcpOptionsContainGraphTokenPlaceholder, preProcessGraphTokens } from '~/utils/graph';
 import { resolveDirectOpenIDBearerConfig, usesDirectOpenIDBearerRecovery } from './openid';
@@ -2480,6 +2480,8 @@ export class MCPManager extends UserConnectionManager {
                   {
                     requestedSchema: isUrlMode ? undefined : params.requestedSchema,
                     elicitationId,
+                    streamId: elicitationStreamId ?? null,
+                    stepId: elicitationStepId,
                   },
                   combineAbortSignals(options?.signal, elicitationSignal),
                 );
