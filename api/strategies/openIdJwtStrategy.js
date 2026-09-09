@@ -27,6 +27,7 @@ const {
   getOpenIDBearerAudiences,
   math,
 } = require('@librechat/api');
+const { refreshOpenIDTokensFromCookie } = require('~/server/services/AuthService');
 const { updateUser, findUser } = require('~/models');
 const getLogStores = require('~/cache/getLogStores');
 
@@ -229,7 +230,6 @@ const openIdJwtLogin = (openIdConfig) => {
                 user.role = SystemRoles.USER;
                 updateData.role = user.role;
               }
-
               if (Object.keys(updateData).length > 0) {
                 await updateUser(user.id, updateData);
               }
@@ -250,8 +250,34 @@ const openIdJwtLogin = (openIdConfig) => {
                 }
               }
 
+              /** Read tokens from session (server-side) to avoid large cookie issues */
+              let sessionTokens = req.session?.openidTokens;
+              const haveUsableIdToken = !!sessionTokens?.idToken || !!parsedCookies.openid_id_token;
+              const isBrowserSession =
+                !!parsedCookies.token_provider ||
+                !!parsedCookies.refreshToken ||
+                !!sessionTokens?.refreshToken;
+              if (isBrowserSession && !haveUsableIdToken) {
+                const refreshTokenForRefresh =
+                  sessionTokens?.refreshToken || parsedCookies.refreshToken;
+                if (!refreshTokenForRefresh) {
+                  done(null, false, { message: 'OIDC refresh failed: no refresh cookie' });
+                  return;
+                }
+                const refreshed = await refreshOpenIDTokensFromCookie(
+                  req,
+                  req.res,
+                  user._id.toString(),
+                );
+                if (!refreshed) {
+                  done(null, false, { message: 'OIDC refresh failed' });
+                  return;
+                }
+                // Session is now repopulated by setOpenIDAuthTokens (called from helper).
+                sessionTokens = req.session?.openidTokens;
+              }
               const { accessToken, idToken, refreshToken } = selectOpenIDSessionTokens(
-                req.session?.openidTokens,
+                sessionTokens,
                 parsedCookies,
               );
 
