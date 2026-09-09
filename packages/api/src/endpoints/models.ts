@@ -108,6 +108,12 @@ export interface FetchModelsParams extends CatalogDiscoveryOptions {
   timeout?: number;
   /** Stops this caller waiting; a request shared with other callers keeps running. */
   signal?: AbortSignal;
+  /**
+   * Rethrow a failed fetch instead of resolving `[]`. A caller that treats an
+   * empty list as authoritative needs to tell a broken pipe from a gateway that
+   * answered with no models; every other caller keeps the swallowing default.
+   */
+  throwOnError?: boolean;
 }
 
 /**
@@ -264,6 +270,7 @@ export async function fetchModels({
   strictDiscovery = false,
   timeout,
   signal,
+  throwOnError = false,
 }: FetchModelsParams): Promise<string[]> {
   let models: string[] = [];
   const isCustomAnthropic = provider === EModelEndpoint.anthropic;
@@ -457,6 +464,9 @@ export async function fetchModels({
     }
     const logMessage = `Failed to fetch models from ${azure ? 'Azure ' : ''}${name} API`;
     logAxiosError({ message: logMessage, error: error as Error });
+    if (throwOnError) {
+      throw error;
+    }
   }
 
   await cacheModelList(modelsCache, cacheKey, models);
