@@ -7,6 +7,7 @@ import {
   getToolApprovalConstraint,
   Constants,
   splitMCPToolKey,
+  mcpServerToggleKey,
   normalizeServerName,
   buildServerNameAliases,
   stripServerNamePrefix,
@@ -36,6 +37,7 @@ import MCPServerContact from '~/components/MCP/MCPServerContact';
 import MCPConfigDialog from '~/components/MCP/MCPConfigDialog';
 import ApprovalOption from '../../../ApprovalOption';
 import { useAgentPanelContext } from '~/Providers';
+import UserToggleSelect from '../UserToggleSelect';
 import OptionToggle from '../../../OptionToggle';
 import MCPToolItem from '../../../MCPToolItem';
 import { Collapse } from '~/components/ui';
@@ -717,6 +719,11 @@ export default function McpSection({ item }: Props) {
           </Collapse>
         </div>
       </div>
+
+      <UserToggleSelect
+        toolOptionKey={mcpServerToggleKey(serverName)}
+        labelId={`${normalizeServerName(serverName)}-user-toggle-label`}
+      />
 
       {configDialogProps && <MCPConfigDialog {...configDialogProps} />}
       <MCPConfigDialog

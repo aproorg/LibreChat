@@ -68,6 +68,7 @@ const {
   EModelEndpoint,
   FileSources,
   removeCodeExecutionCaller,
+  pickUserToggleOptions,
 } = require('librechat-data-provider');
 const {
   findPubliclyAccessibleResources,
@@ -399,6 +400,8 @@ const getAgentHandler = async (req, res, expandProperties) => {
     }
 
     if (!expandProperties) {
+      const userToggleOptions = pickUserToggleOptions(agent.tool_options);
+      const hasUserToggles = Object.keys(userToggleOptions ?? {}).length > 0;
       // VIEW permission: Basic agent info only
       const responseAgent = {
         _id: agent._id,
@@ -411,7 +414,10 @@ const getAgentHandler = async (req, res, expandProperties) => {
         provider: agent.provider,
         model: agent.model,
         model_parameters: getAgentChatParameters(agent.model_parameters),
-        tools: getAgentUploadTools(agent.tools),
+        /** A view-only reader gets the upload tools, and the whole tool list only when the
+         *  creator made some of them switchable, so the chat can draw those switches. */
+        tools: hasUserToggles ? agent.tools : getAgentUploadTools(agent.tools),
+        tool_options: userToggleOptions,
         allow_parameter_overrides: agent.allow_parameter_overrides,
         allow_caller_instructions: agent.allow_caller_instructions,
         isPublic: agent.isPublic,

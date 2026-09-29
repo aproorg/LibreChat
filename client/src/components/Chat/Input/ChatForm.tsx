@@ -11,6 +11,7 @@ import {
   PermissionTypes,
   isAgentsEndpoint,
   isRetiredEndpoint,
+  getAgentToolSwitches,
 } from 'librechat-data-provider';
 import {
   submitFromComposer,
@@ -41,6 +42,7 @@ import {
   useSubmitMessage,
   useFocusChatEffect,
   useCodeWorkspace,
+  useApplyAgentToolSwitches,
 } from '~/hooks';
 import {
   cn,
@@ -64,7 +66,11 @@ import {
 } from '~/components/Chat/approval/Review';
 import { onGreetingSettled, canClaimWelcomeFocus, isTouchFirst } from '../welcome';
 import { useComposerPreferences } from '~/Providers/ComposerPreferencesContext';
-import { useFileExclusionPending, useGetStartupConfig } from '~/data-provider';
+import {
+  useFileExclusionPending,
+  useGetAgentByIdQuery,
+  useGetStartupConfig,
+} from '~/data-provider';
 import useDiscardPastedFiles from '~/hooks/Files/useDiscardPastedFiles';
 import { registerQueuedPrompt } from '~/hooks/Input/queuedPrompt';
 import useComposerRestore from '~/hooks/Input/useComposerRestore';
@@ -258,6 +264,16 @@ const ChatForm = memo(function ChatForm({
   const showTools = useMemo(
     () => !!endpoint && modelSpec?.hideBadgeRow !== true && !isAgentsEndpoint(endpoint),
     [endpoint, modelSpec?.hideBadgeRow],
+  );
+  const switchableAgentId =
+    isAgentsEndpoint(endpoint) && modelSpec?.hideBadgeRow !== true
+      ? conversation?.agent_id
+      : undefined;
+  const { data: savedAgent } = useGetAgentByIdQuery(switchableAgentId);
+  useApplyAgentToolSwitches({ agent: savedAgent, conversationId: conversation?.conversationId });
+  const agentToolSwitches = useMemo(
+    () => (switchableAgentId && savedAgent ? getAgentToolSwitches(savedAgent) : undefined),
+    [switchableAgentId, savedAgent],
   );
   const conversationId = useMemo(
     () => conversation?.conversationId ?? Constants.NEW_CONVO,
@@ -1004,6 +1020,7 @@ const ChatForm = memo(function ChatForm({
         specName={conversation?.spec}
         isSubmitting={isSubmitting}
         observeToolAuthorization={showTools}
+        agentToolSwitches={agentToolSwitches ?? undefined}
       >
         <Bar
           index={index}

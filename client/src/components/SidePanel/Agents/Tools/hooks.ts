@@ -51,21 +51,6 @@ export function useBuiltinAuthMap(): Map<string, boolean> {
 }
 
 /**
- * Whether `web_search` uses USER_PROVIDED auth (a user-managed key). When false
- * the deployment uses SYSTEM_DEFINED keys, so there is nothing for the user to
- * configure. Shares the `useBuiltinAuthMap` React Query key, so it adds no
- * request. Threaded into `buildCatalog` so the card/row affordance is decided
- * synchronously (cog vs info) without a per-row hook.
- */
-export function useWebSearchUserProvided(): boolean {
-  const { data } = useVerifyAgentToolAuth({ toolId: Tools.web_search }, { retry: 1 });
-  return useMemo(
-    () => data?.authTypes?.some(([, authType]) => authType === AuthType.USER_PROVIDED) ?? false,
-    [data],
-  );
-}
-
-/**
  * Resolves whether the Memory capability should be offered in the builder.
  * Mirrors the legacy `AgentConfig` gate: the admin must enable the `memory`
  * capability, the user must hold the memory permission, and the user must not
@@ -185,7 +170,6 @@ export function useAgentItems({
     permission: Permissions.USE,
   });
   const showMemory = useShowMemory();
-  const webSearchUserProvided = useWebSearchUserProvided();
   const builtinAuthMap = useBuiltinAuthMap();
 
   const subagents = useWatch({ control, name: 'subagents' });
@@ -226,7 +210,6 @@ export function useAgentItems({
           artifacts: hasArtifactAccess,
         },
         showMemory,
-        webSearchUserProvided,
         builtinAuthMap,
       }),
     [
@@ -243,7 +226,6 @@ export function useAgentItems({
       hasArtifactAccess,
       skillsPermission,
       showMemory,
-      webSearchUserProvided,
       builtinAuthMap,
     ],
   );
