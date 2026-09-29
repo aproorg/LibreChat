@@ -7,6 +7,7 @@ import {
   imageExtRegex,
   inferMimeType,
   hasModelReadableText,
+  mergeFileConfig,
 } from 'librechat-data-provider';
 import type { CodeEnvRef, FileSources, getEndpointFileConfig } from 'librechat-data-provider';
 import type { CodeFileCommitData } from '@librechat/data-schemas';
@@ -18,10 +19,10 @@ import type {
   CodeOutputDownloadFallback,
   ProcessPublishedCodeOutputInput,
 } from './publication';
+import type { hasOfficeHtmlPath, getExtractedTextFormat, OfficePreviewSetting } from './extract';
 import type { FileProvisionStorage, FileStorageUploadObserver } from '../operations';
 import type { sanitizeArtifactPath, flattenArtifactPath } from '~/utils/files';
 import type { classifyCodeArtifact, CodeArtifactCategory } from './classify';
-import type { hasOfficeHtmlPath, getExtractedTextFormat } from './extract';
 import type { OfficeHtmlOptions } from '~/files/documents/html';
 import type { RetentionExpiry } from '~/files/retention';
 import type { extractCodeArtifactText } from './extract';
@@ -107,6 +108,7 @@ export interface CodeOutputProcessorDeps {
     file_id: string;
     previewRevision?: string | null;
     officeHtmlOptions?: OfficeHtmlOptions;
+    officePreview?: OfficePreviewSetting;
   }) => Promise<CodeOutputStoredFile | null>;
   hasOfficeHtmlPath: typeof hasOfficeHtmlPath;
   sanitizeArtifactPath: typeof sanitizeArtifactPath;
@@ -507,6 +509,7 @@ export async function processCodeOutput(
               file_id: file.file_id,
               previewRevision: file.previewRevision,
               ...(officeHtmlOptions ? { officeHtmlOptions } : {}),
+              officePreview: mergeFileConfig(req.config?.fileConfig).officePreview,
             }),
           ),
           previewRevision: file.previewRevision,

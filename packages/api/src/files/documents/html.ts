@@ -1,4 +1,8 @@
-import { excelMimeTypes } from 'librechat-data-provider';
+import {
+  excelMimeTypes,
+  OFFICE_DOC_DATA_SLOT,
+  OFFICE_FILE_SHELL_MARKER,
+} from 'librechat-data-provider';
 import type { TPptxMetafileConfig } from 'librechat-data-provider';
 import type { MetafileConverter } from './metafiles';
 import type { PptxSlide } from './pptx';
@@ -12,6 +16,8 @@ import { readSlides } from './pptx';
 export interface OfficeHtmlOptions {
   metafileConverter?: MetafileConverter;
   metafileLimits?: TPptxMetafileConfig;
+  /** Leave the file's bytes out of the HTML; the client fills them in from file storage. */
+  fileShell?: boolean;
 }
 
 /** Per-sheet row cap for spreadsheet rendering. Above this we truncate with a
@@ -364,6 +370,8 @@ const MAX_DOCX_CDN_BINARY_BYTES = 350 * 1024;
  * `cap-mirrors-extract` test in `html.spec.ts` pins the relationship.
  */
 const OFFICE_HTML_OUTPUT_CAP = 512 * 1024;
+const OFFICE_OVERSIZED_NOTICE =
+  'This document is too large for the simplified preview. Download it to view the full content.';
 
 /**
  * Build the CDN-rendered HTML document for a DOCX. The base64 payload
@@ -378,7 +386,11 @@ const OFFICE_HTML_OUTPUT_CAP = 512 * 1024;
  * for inline images), styles inline (`docx-preview` injects per-doc
  * styles into `<head>` at render time).
  */
-function buildDocxCdnDocument(base64: string, mammothFallbackHtml: string): string {
+function buildDocxCdnDocument(
+  base64: string,
+  mammothFallbackHtml: string,
+  fileShell = false,
+): string {
   /* `connect-src` allows fetches to:
    *   - `'self'`: the sandpack-static-server origin the iframe runs in
    *     (covers any same-origin sourcemap fetches the bundler embedded)
@@ -416,6 +428,7 @@ function buildDocxCdnDocument(base64: string, mammothFallbackHtml: string): stri
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="${csp}">
+${fileShell ? OFFICE_FILE_SHELL_MARKER : ''}
 <title>Preview</title>
 <style>
 /* Lock the docx-preview iframe to LIGHT color-scheme. docx-preview
@@ -468,10 +481,10 @@ ${DOCX_EXTRA_CSS}
 <body>
 <div id="lc-render"><div class="lc-docx-loading">Loading preview…</div></div>
 <div id="lc-fallback" hidden>
-<p id="lc-fallback-notice">High-fidelity renderer unavailable (CDN blocked or offline). Showing the simplified preview below.</p>
+<p id="lc-fallback-notice">${fileShell && !mammothFallbackHtml ? OFFICE_OVERSIZED_NOTICE : 'High-fidelity renderer unavailable (CDN blocked or offline). Showing the simplified preview below.'}</p>
 <article class="lc-docx">${mammothFallbackHtml}</article>
 </div>
-<script id="lc-doc-data" type="application/octet-stream;base64">${base64}</script>
+${fileShell ? OFFICE_DOC_DATA_SLOT : `<script id="lc-doc-data" type="application/octet-stream;base64">${base64}</script>`}
 <script>
 (function () {
   function showFallback(reason) {
@@ -494,12 +507,16 @@ ${DOCX_EXTRA_CSS}
       console.warn('[docx-preview] CDN renderer fell through to mammoth:', reasonText);
     }
   }
+  var b64 = document.getElementById('lc-doc-data').textContent.trim();
+  if (!b64) {
+    showFallback('no-data');
+    return;
+  }
   if (typeof docx === 'undefined' || typeof docx.renderAsync !== 'function') {
     showFallback('renderer-not-loaded');
     return;
   }
   try {
-    var b64 = document.getElementById('lc-doc-data').textContent.trim();
     var bytes = Uint8Array.from(atob(b64), function (c) { return c.charCodeAt(0); });
     docx.renderAsync(bytes.buffer, document.getElementById('lc-render'), null, {
       className: 'docx',
@@ -550,8 +567,16 @@ async function renderMammothBody(buffer: Buffer): Promise<string> {
   return sanitizeOfficeHtml(result.value);
 }
 
-async function wordDocToHtmlViaCdn(buffer: Buffer, mammothFallbackBody: string): Promise<string> {
-  return buildDocxCdnDocument(buffer.toString('base64'), mammothFallbackBody);
+async function wordDocToHtmlViaCdn(
+  buffer: Buffer,
+  mammothFallbackBody: string,
+  fileShell = false,
+): Promise<string> {
+  return buildDocxCdnDocument(
+    fileShell ? '' : buffer.toString('base64'),
+    mammothFallbackBody,
+    fileShell,
+  );
 }
 
 async function wordDocToHtmlViaMammoth(buffer: Buffer): Promise<string> {
@@ -610,7 +635,11 @@ function isOfficePreviewCdnDisabled(): boolean {
  * sub-1MB compressed bomb to 200+ MB of XML. See SEC review on PR
  * #12934 for the original DoS finding.
  */
-export async function wordDocToHtml(buffer: Buffer): Promise<string> {
+export async function wordDocToHtml(
+  buffer: Buffer,
+  options: { fileShell?: boolean } = {},
+): Promise<string> {
+  const fileShell = options.fileShell === true;
   await assertSafeZipSize(buffer, { name: 'docx' });
   /* Opt-in LibreOffice path: highest fidelity for any DOCX feature
    * mammoth/docx-preview can't reproduce (complex tables, drawing
@@ -622,7 +651,7 @@ export async function wordDocToHtml(buffer: Buffer): Promise<string> {
   if (lo) {
     return lo;
   }
-  if (isOfficePreviewCdnDisabled() || buffer.length > MAX_DOCX_CDN_BINARY_BYTES) {
+  if (isOfficePreviewCdnDisabled() || (!fileShell && buffer.length > MAX_DOCX_CDN_BINARY_BYTES)) {
     return wordDocToHtmlViaMammoth(buffer);
   }
   /* Render mammoth first so its sanitized output can be embedded as
@@ -632,7 +661,10 @@ export async function wordDocToHtml(buffer: Buffer): Promise<string> {
    * size budget applies after mammoth runs because we can't know its
    * output size from the binary size alone. */
   const mammothBody = await renderMammothBody(buffer);
-  const cdnDoc = await wordDocToHtmlViaCdn(buffer, mammothBody);
+  const cdnDoc = await wordDocToHtmlViaCdn(buffer, mammothBody, fileShell);
+  if (fileShell && Buffer.byteLength(cdnDoc, 'utf-8') > OFFICE_HTML_OUTPUT_CAP) {
+    return wordDocToHtmlViaCdn(buffer, '', true);
+  }
   if (Buffer.byteLength(cdnDoc, 'utf-8') > OFFICE_HTML_OUTPUT_CAP) {
     return wrapAsDocument(`<article class="lc-docx">${mammothBody}</article>`, DOCX_EXTRA_CSS);
   }
@@ -929,6 +961,7 @@ function buildPptxCdnDocument(
   base64: string,
   slideListFallbackBody: string,
   metafileSvgs: Record<string, string> = {},
+  fileShell = false,
 ): string {
   /* Server-converted EMF/WMF → SVG map. `<` is escaped so a value can
    * never close the script element. */
@@ -975,6 +1008,7 @@ function buildPptxCdnDocument(
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="${csp}">
+${fileShell ? OFFICE_FILE_SHELL_MARKER : ''}
 <title>Preview</title>
 <style>
 :root { color-scheme: light dark; --bg: #ffffff; --fg: #1f2937; --muted: #6b7280; }
@@ -1040,14 +1074,14 @@ ${PPTX_SLIDE_LIST_CSS}
 <body>
 <div id="lc-render"><div class="lc-pptx-loading">Loading preview…</div></div>
 <div id="lc-fallback" hidden>
-  <p id="lc-fallback-notice">High-fidelity renderer unavailable or returned no slide content. Showing the simplified slide-list view below.</p>
+  <p id="lc-fallback-notice">${fileShell && !slideListFallbackBody ? OFFICE_OVERSIZED_NOTICE : 'High-fidelity renderer unavailable or returned no slide content. Showing the simplified slide-list view below.'}</p>
   ${slideListFallbackBody}
   <details style="font-size: 12px; color: var(--muted); margin: 16px 0 0;">
     <summary style="cursor: pointer;">Diagnostic details</summary>
     <div id="lc-fallback-reason" style="margin-top: 6px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; word-break: break-word;"></div>
   </details>
 </div>
-<script id="lc-doc-data" type="application/octet-stream;base64">${base64}</script>
+${fileShell ? OFFICE_DOC_DATA_SLOT : `<script id="lc-doc-data" type="application/octet-stream;base64">${base64}</script>`}
 ${metafileBlock}<script>
 (function () {
   var settled = false;
@@ -1115,12 +1149,16 @@ ${metafileBlock}<script>
     showFallback((e.error && e.error.message) || e.message || 'script-error');
   });
 
+  var b64 = document.getElementById('lc-doc-data').textContent.trim();
+  if (!b64) {
+    showFallback('no-data');
+    return;
+  }
   if (typeof pptxPreview === 'undefined' || typeof pptxPreview.init !== 'function') {
     showFallback('renderer-not-loaded');
     return;
   }
   try {
-    var b64 = document.getElementById('lc-doc-data').textContent.trim();
     var bytes = Uint8Array.from(atob(b64), function (c) { return c.charCodeAt(0); });
     var container = document.getElementById('lc-render');
     var loading = document.querySelector('.lc-pptx-loading');
@@ -1357,8 +1395,14 @@ async function pptxToHtmlViaCdn(
   buffer: Buffer,
   slideListFallbackBody: string,
   metafileSvgs: Record<string, string> = {},
+  fileShell = false,
 ): Promise<string> {
-  return buildPptxCdnDocument(buffer.toString('base64'), slideListFallbackBody, metafileSvgs);
+  return buildPptxCdnDocument(
+    fileShell ? '' : buffer.toString('base64'),
+    slideListFallbackBody,
+    metafileSvgs,
+    fileShell,
+  );
 }
 
 /**
@@ -1381,6 +1425,7 @@ async function pptxToHtmlViaCdn(
  * rejected before either renderer touches it.
  */
 export async function pptxToHtml(buffer: Buffer, options: OfficeHtmlOptions = {}): Promise<string> {
+  const fileShell = options.fileShell === true;
   let hasMetafiles = false;
   await assertSafeZipSize(buffer, {
     name: 'pptx',
@@ -1398,7 +1443,7 @@ export async function pptxToHtml(buffer: Buffer, options: OfficeHtmlOptions = {}
   if (lo) {
     return lo;
   }
-  if (isOfficePreviewCdnDisabled() || buffer.length > MAX_PPTX_CDN_BINARY_BYTES) {
+  if (isOfficePreviewCdnDisabled() || (!fileShell && buffer.length > MAX_PPTX_CDN_BINARY_BYTES)) {
     return pptxToSlideListHtmlInternal(buffer);
   }
   /* Render the slide-list first so we can embed it inside the CDN doc
@@ -1413,7 +1458,13 @@ export async function pptxToHtml(buffer: Buffer, options: OfficeHtmlOptions = {}
     hasMetafiles && options.metafileLimits?.maxEntries !== 0
       ? await extractPptxMetafileSvgs(buffer, { converter, limits: options.metafileLimits })
       : {};
-  const cdnDoc = await pptxToHtmlViaCdn(buffer, slideListBody, metafileSvgs);
+  const cdnDoc = await pptxToHtmlViaCdn(buffer, slideListBody, metafileSvgs, fileShell);
+  if (fileShell && Buffer.byteLength(cdnDoc, 'utf-8') > OFFICE_HTML_OUTPUT_CAP) {
+    const shell = await pptxToHtmlViaCdn(buffer, '', metafileSvgs, true);
+    return Buffer.byteLength(shell, 'utf-8') <= OFFICE_HTML_OUTPUT_CAP
+      ? shell
+      : pptxToHtmlViaCdn(buffer, '', {}, true);
+  }
   /* Combined size budget: if base64 binary + slide-list fallback +
    * wrapper would exceed the cache cap, drop CDN entirely and ship
    * the slide-list standalone. Same pattern as the DOCX dispatcher's
