@@ -27,6 +27,8 @@ const {
   captureTurnOrigin,
   authenticateFixedDispatch,
   exemptTriggerFromUserLimiter,
+  isScheduleFireRequest,
+  OMIT_UNAVAILABLE_OPENID_HEADERS,
   detectGenerationRetry,
   isConfirmedGenerationRetry,
   generationRetryProbeLimiter,
@@ -168,6 +170,13 @@ router.use(requireJwtAuth);
 router.use((req, _res, next) => {
   captureTurnOrigin(req, isAgentTriggerRequest(req));
   applyTurnMemoryPolicy(req);
+  if (
+    isScheduleFireRequest(req) &&
+    req.user &&
+    isEnabled(process.env.SCHEDULES_OMIT_UNAVAILABLE_OPENID_HEADERS)
+  ) {
+    req.user[OMIT_UNAVAILABLE_OPENID_HEADERS] = true;
+  }
   next();
 });
 // A delivery an API key posted spends under that key and keeps a record of its run.
