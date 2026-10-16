@@ -36,6 +36,7 @@ const {
   getCodeFileLocation,
   withRequestCodeInputs,
   resolveAgentCodeExecution,
+  isStatefulCodeDefaultProfile,
   resolveMCPClientCapabilityProfile,
   setMissingCodeFilesContext,
   readChatTurnState,
@@ -399,7 +400,7 @@ const loadTools = async ({
               agent,
               codeExecutionAvailable: true,
               statefulSessionsAvailable:
-                agent?.stateful_code_sessions === true &&
+                (agent?.stateful_code_sessions === true || isStatefulCodeDefaultProfile()) &&
                 (await checkCapability(options.req, AgentCapabilities.stateful_code_sessions)),
               userId: user,
               conversationId: options.req?.body?.conversationId,
