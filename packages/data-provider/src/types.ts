@@ -852,6 +852,8 @@ export type TConfig = {
   };
   /** `endpoints.agents.promptCache.stableContext`: the server resolves prompt date variables. */
   stableContext?: boolean;
+  /** Deployment default code profile from `LIBRECHAT_CODE_DEFAULT_PROFILE`. */
+  codeDefaultProfile?: 'default' | 'stateful';
   /** Effective subagents-per-agent cap served from `endpoints.agents.maxSubagents`. */
   maxSubagents?: number;
   fileSharing?: TAgentsEndpoint['fileSharing'];
