@@ -18,6 +18,8 @@ export interface OfficeHtmlOptions {
   metafileLimits?: TPptxMetafileConfig;
   /** Leave the file's bytes out of the HTML; the client fills them in from file storage. */
   fileShell?: boolean;
+  /** Over the cap, return a LibreOffice PDF shell the client fills from storage instead of nothing. */
+  pdfShell?: boolean;
 }
 
 /** Per-sheet row cap for spreadsheet rendering. Above this we truncate with a
@@ -637,7 +639,7 @@ function isOfficePreviewCdnDisabled(): boolean {
  */
 export async function wordDocToHtml(
   buffer: Buffer,
-  options: { fileShell?: boolean } = {},
+  options: { fileShell?: boolean; pdfShell?: boolean } = {},
 ): Promise<string> {
   const fileShell = options.fileShell === true;
   await assertSafeZipSize(buffer, { name: 'docx' });
@@ -647,7 +649,9 @@ export async function wordDocToHtml(
    * binary missing, conversion failed, or output exceeds the cache
    * cap — falls through to the existing pipeline in any of those
    * cases so a misconfiguration doesn't break previews. */
-  const lo = await tryLibreOfficePreview(buffer, 'docx', OFFICE_HTML_OUTPUT_CAP);
+  const lo = await tryLibreOfficePreview(buffer, 'docx', OFFICE_HTML_OUTPUT_CAP, {
+    pdfShell: options.pdfShell === true || fileShell,
+  });
   if (lo) {
     return lo;
   }
@@ -1439,7 +1443,9 @@ export async function pptxToHtml(buffer: Buffer, options: OfficeHtmlOptions = {}
    * fonts, charts, and embedded objects far better than the slide-list
    * fallback or even pptx-preview's canvas approach. Falls through on
    * any error per the contract in `tryLibreOfficePreview`. */
-  const lo = await tryLibreOfficePreview(buffer, 'pptx', OFFICE_HTML_OUTPUT_CAP);
+  const lo = await tryLibreOfficePreview(buffer, 'pptx', OFFICE_HTML_OUTPUT_CAP, {
+    pdfShell: options.pdfShell === true || fileShell,
+  });
   if (lo) {
     return lo;
   }
@@ -1650,7 +1656,7 @@ export async function bufferToOfficeHtml(
   const bucket = officeHtmlBucket(name, mimeType);
   switch (bucket) {
     case 'docx':
-      return wordDocToHtml(buffer);
+      return wordDocToHtml(buffer, options);
     case 'csv':
       return csvToHtml(buffer);
     case 'spreadsheet':

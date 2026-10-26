@@ -145,12 +145,18 @@ export const revokeDownloadURL = (url?: string | null): void => {
  * A project chat also cites files that other members added. The person's own route refuses those,
  * and the project opens them while it lets the person in.
  */
-async function fetchFile(userId: string, fileId: string, projectId?: string | null) {
+async function fetchFile(
+  userId: string,
+  fileId: string,
+  projectId?: string | null,
+  params?: { preview?: 'pdf' },
+) {
   try {
-    return await dataService.getFileDownload(userId, fileId);
+    return await dataService.getFileDownload(userId, fileId, params);
   } catch (error) {
     const status = getResponseStatus(error);
-    if (!projectId || (status !== 403 && status !== 404)) {
+    /* The project route serves the stored bytes only, so a PDF preview does not fall back to it. */
+    if (!projectId || params?.preview != null || (status !== 403 && status !== 404)) {
       throw error;
     }
     return dataService.getProjectFile(projectId, fileId);
@@ -252,6 +258,7 @@ export const useFilePreviewBlob = (
   fileId?: string,
   shareId?: string,
   projectId?: string | null,
+  preview?: 'pdf',
 ): QueryObserverResult<Blob> =>
   useQuery(
     [
@@ -261,14 +268,20 @@ export const useFilePreviewBlob = (
       shareId ?? userId,
       fileId,
       projectId,
+      preview ?? 'file',
     ],
     async () => {
       if (!fileId || (!shareId && !userId)) {
         throw new Error('Preview identity unavailable');
       }
       const response = shareId
-        ? await dataService.getSharedFileDownload(shareId, fileId, projectId ?? undefined)
-        : await fetchFile(userId ?? '', fileId, projectId);
+        ? await dataService.getSharedFileDownload(
+            shareId,
+            fileId,
+            projectId ?? undefined,
+            preview && { preview },
+          )
+        : await fetchFile(userId ?? '', fileId, projectId, preview && { preview });
       return response.data;
     },
     { enabled: false, retry: false, cacheTime: 0 },

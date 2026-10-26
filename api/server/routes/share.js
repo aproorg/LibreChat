@@ -33,6 +33,8 @@ const {
   createSlotLimiter,
   limiterCache,
   removePorts,
+  resolveDownloadPath,
+  sendOfficePdfPreview,
 } = require('@librechat/api');
 const {
   logger,
@@ -40,7 +42,7 @@ const {
   tenantStorage,
   createChatExpirationDate,
 } = require('@librechat/data-schemas');
-const { PermissionTypes, Permissions } = require('librechat-data-provider');
+const { FileSources, PermissionTypes, Permissions } = require('librechat-data-provider');
 const db = require('~/models');
 const {
   getFiles,
@@ -182,12 +184,24 @@ const serveFile = createFileResponder({
  * revalidation `serveFile` asks for, a viewer's cached copy would outlive a revoked "share files"
  * choice or a replaced snapshot.
  */
-const streamSharedFile = (req, res, disposition) =>
-  serveFile(req, res, req.shareFile, {
+const streamSharedFile = async (req, res, disposition) => {
+  const file = req.shareFile;
+  const source = file.source || FileSources.local;
+  /* `?preview=pdf` converts the stored office file on demand to fill a PDF preview shell. */
+  if (req.query.preview === 'pdf' && source !== FileSources.text) {
+    const { getDownloadStream } = getStrategyFunctions(source);
+    if (!getDownloadStream) {
+      return res.status(501).send('Not Implemented');
+    }
+    const stream = await getDownloadStream(req, (resolveDownloadPath(file) || '').split('?')[0]);
+    return sendOfficePdfPreview({ res, stream, file, fileConfig: req.config?.fileConfig });
+  }
+  return serveFile(req, res, file, {
     disposition,
     text: req.liveFile?.text,
     direct: req.query.direct === 'true',
   });
+};
 
 if (allowSharedLinks) {
   const { forkIpLimiter, forkUserLimiter } = createForkLimiters();

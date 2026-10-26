@@ -308,17 +308,18 @@ const renderOfficeHtml = async (
   name: string,
   mimeType: string,
   options?: OfficeHtmlOptions,
-  fileShell = false,
+  { fileShell = false, pdfShell = false }: { fileShell?: boolean; pdfShell?: boolean } = {},
 ): Promise<string | null> => {
   const render = (): Promise<string | null> => {
     if (!fileShell) {
-      return options
-        ? bufferToOfficeHtml(buffer, name, mimeType, options)
+      const officeOptions = pdfShell ? { ...options, pdfShell } : options;
+      return officeOptions
+        ? bufferToOfficeHtml(buffer, name, mimeType, officeOptions)
         : bufferToOfficeHtml(buffer, name, mimeType);
     }
     return officeHtmlBucket(name, mimeType) === 'docx'
-      ? wordDocToHtml(buffer, { fileShell })
-      : pptxToHtml(buffer, { ...options, fileShell });
+      ? wordDocToHtml(buffer, { fileShell, pdfShell })
+      : pptxToHtml(buffer, { ...options, fileShell, pdfShell });
   };
   try {
     const html = await officeHtmlLimit(() =>
@@ -392,9 +393,12 @@ export async function extractCodeArtifactText(
      * text gate keep the artifact off the panel and fall back to the
      * regular download UI, matching what PPTX already does. */
     if (hasOfficeHtmlPath(name, mimeType)) {
-      const fileShell =
-        buffer.length > INLINE_OFFICE_BYTES && isShellEligible(name, mimeType, officePreview);
-      return await renderOfficeHtml(buffer, name, mimeType, options, fileShell);
+      const shellEligible = isShellEligible(name, mimeType, officePreview);
+      const fileShell = buffer.length > INLINE_OFFICE_BYTES && shellEligible;
+      return await renderOfficeHtml(buffer, name, mimeType, options, {
+        fileShell,
+        pdfShell: shellEligible,
+      });
     }
     if (category === 'other') {
       return null;
