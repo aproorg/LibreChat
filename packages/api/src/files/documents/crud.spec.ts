@@ -4,7 +4,23 @@ import * as fs from 'fs';
 import JSZip from 'jszip';
 import { docx, grid, paragraph } from './docx.helper';
 import * as opendocument from './odt.helper';
-import { parseDocument } from './crud';
+import { parseDocument, measurePdf } from './crud';
+
+jest.mock(
+  'pdfjs-dist/legacy/build/pdf.mjs',
+  () => ({
+    getDocument: () => ({
+      promise: Promise.resolve({
+        numPages: 2,
+        getPage: async (i: number) => ({
+          getTextContent: async () => ({ items: [{ str: `page ${i}` }] }),
+        }),
+        destroy: async () => undefined,
+      }),
+    }),
+  }),
+  { virtual: true },
+);
 
 const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const ODT = 'application/vnd.oasis.opendocument.text';
@@ -384,5 +400,34 @@ describe('Document Parser', () => {
     await expect(
       parseUpload('malformed.xlsb', 'application/vnd.ms-excel.sheet.binary.macroenabled.12', buf),
     ).rejects.toThrow(/^Spreadsheet processing failed\.$/);
+  });
+
+  test('measurePdf() counts pages and characters', async () => {
+    const file = {
+      path: path.join(__dirname, 'sample.docx'),
+      size: 100,
+      originalname: 'a.pdf',
+      mimetype: 'application/pdf',
+    } as Express.Multer.File;
+    await expect(measurePdf(file)).resolves.toEqual({ pageCount: 2, textChars: 14 });
+  });
+
+  test('measurePdf() skips a PDF over the parser limit', async () => {
+    const file = {
+      path: path.join(__dirname, 'sample.docx'),
+      size: 15 * 1024 * 1024 + 1,
+      originalname: 'a.pdf',
+      mimetype: 'application/pdf',
+    } as Express.Multer.File;
+    await expect(measurePdf(file)).resolves.toBeUndefined();
+  });
+
+  test('measurePdf() returns undefined when the PDF cannot be read', async () => {
+    const file = {
+      path: path.join(__dirname, 'missing.pdf'),
+      originalname: 'a.pdf',
+      mimetype: 'application/pdf',
+    } as Express.Multer.File;
+    await expect(measurePdf(file)).resolves.toBeUndefined();
   });
 });
