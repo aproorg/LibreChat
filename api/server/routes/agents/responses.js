@@ -35,6 +35,7 @@ const {
   requireRemoteAgentAuth,
 } = require('./middleware');
 const { admitRun, callerAccess } = require('./run');
+const { applyRemoteHeaderPolicy } = require('./remoteHeaderPolicy');
 
 const router = express.Router();
 const background = createBackgroundResponseHandlers({
@@ -44,6 +45,7 @@ const background = createBackgroundResponseHandlers({
 
 router.use(preAuthTenantMiddleware);
 router.use(authenticateBackgroundResponses(requireRemoteAgentAuth));
+router.use(applyRemoteHeaderPolicy);
 router.use(callerAccess);
 
 /**

@@ -29,6 +29,7 @@ jest.mock('@librechat/api', () => ({
   createChatContinuationCheck: jest.requireActual('@librechat/api').createChatContinuationCheck,
   createMessageFilterPii: () => (_req, _res, next) => next(),
   createRemoteModeration: () => (_req, _res, next) => next(),
+  isEnabled: () => false,
 }));
 
 jest.mock('~/server/services/BackgroundSignIn', () => ({

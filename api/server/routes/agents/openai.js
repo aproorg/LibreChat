@@ -55,6 +55,7 @@ const {
   checkRemoteAgentsFeature,
 } = require('./middleware');
 const backgroundSignIn = require('~/server/services/BackgroundSignIn');
+const { applyRemoteHeaderPolicy } = require('./remoteHeaderPolicy');
 const db = require('~/models');
 
 const router = express.Router();
@@ -74,6 +75,7 @@ const eventBindingHandlers = createAgentEventBindingHandlers({
 
 router.use(preAuthTenantMiddleware);
 router.use(requireRemoteAgentAuth);
+router.use(applyRemoteHeaderPolicy);
 router.use(checkBan);
 router.use(requireTermsAcceptance);
 router.use(strictConfigMiddleware);
