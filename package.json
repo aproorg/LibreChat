@@ -41,6 +41,7 @@
     "recover-file-embeddings": "npm run recover-file-embeddings --workspace api --",
     "recover-code-uploads": "node config/recover-code-uploads.js",
     "setup-code": "node config/setup-code.js",
+    "unlink-remote-agent": "node config/unlink-remote-agent.js",
     "reset-meili-sync": "node config/reset-meili-sync.js",
     "create-error-convo": "node config/create-error-convo.js",
     "update-banner": "node config/update-banner.js",
