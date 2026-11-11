@@ -29,6 +29,13 @@ const favorites = createFavoriteRuntime(
   createPostgresFavoriteBackend,
 );
 
+/** Bound by the server entry points after config loads; this file runs at require time, before that. */
+let searchPort = null;
+const getSearchPort = () => searchPort;
+const setSearchPort = (port) => {
+  searchPort = port;
+};
+
 const methods = createMethods(mongoose, {
   ...fixedScheduleWrites,
   toolFavorites: favorites.methods,
@@ -39,6 +46,7 @@ const methods = createMethods(mongoose, {
   getChannelStorageConfig: channelStorageConfig.getConfig,
   getMCPAppMessageBudget: messageBudget.getBudget,
   allowSharedLinks: isSharedLinksEnabled(),
+  getSearchPort,
 });
 
 const seedDatabase = async () => {
@@ -56,4 +64,5 @@ module.exports = {
   initializeMessageBudget: messageBudget.initialize,
   initializeChannelStorageConfig: channelStorageConfig.initialize,
   seedDatabase,
+  setSearchPort,
 };

@@ -1,4 +1,5 @@
 import type {
+  ConversationSearchConfig,
   TEndpoint,
   TGoogleEndpoint,
   FileStorage,
@@ -95,6 +96,8 @@ export interface AppConfig {
   langfuse?: TCustomConfig['langfuse'];
   /** Unified provider integrations configuration */
   integrations?: TCustomConfig['integrations'];
+  /** Conversation search configuration, with defaults applied */
+  search?: ConversationSearchConfig;
   /** Skill sync configuration */
   skillSync?: SkillSyncConfig;
   /** File storage strategy ('local', 's3', 'firebase', 'azure_blob', 'cloudfront') */

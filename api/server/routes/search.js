@@ -1,31 +1,23 @@
 const express = require('express');
-const { MeiliSearch } = require('meilisearch');
-const { isEnabled, createSearchAvailability } = require('@librechat/api');
+const { createSearchAvailability } = require('@librechat/api');
 const requireJwtAuth = require('~/server/middleware/requireJwtAuth');
 
 const router = express.Router();
 
 router.use(requireJwtAuth);
 
-router.get(
-  '/enable',
-  createSearchAvailability(async () => {
-    if (!isEnabled(process.env.SEARCH)) {
-      return false;
-    }
+/* Upstream's protected search lane answers when it is mounted; otherwise the search port does,
+ * which also covers the Meilisearch backend. */
+router.get('/enable', function (req, res, next) {
+  return createSearchAvailability(async () => (await req.app.locals.search?.enabled()) ?? false)(
+    req,
+    res,
+    next,
+  );
+});
 
-    try {
-      const client = new MeiliSearch({
-        host: process.env.MEILI_HOST,
-        apiKey: process.env.MEILI_MASTER_KEY,
-      });
-
-      const { status } = await client.health();
-      return status === 'available';
-    } catch {
-      return false;
-    }
-  }),
-);
+router.get('/meta', async function (req, res) {
+  res.json((await req.app.locals.search?.meta()) ?? {});
+});
 
 module.exports = router;

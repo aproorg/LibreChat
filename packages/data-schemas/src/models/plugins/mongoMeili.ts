@@ -331,7 +331,7 @@ const buildRetentionIndexableQuery = (schema: Schema): QueryFilter<unknown> => {
   return {};
 };
 
-const buildIndexableQuery = (
+export const buildIndexableQuery = (
   schema: Schema,
   excludeFromIndexPath?: string,
 ): QueryFilter<unknown> => {

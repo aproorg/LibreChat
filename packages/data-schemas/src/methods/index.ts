@@ -61,6 +61,7 @@ import type {
   ProjectFilesOptions,
 } from './file';
 import type { RoleMethods, RoleDeps } from './role';
+import type { SearchPort } from '~/types/search';
 import {
   createOpenIDRefreshFlightMethods,
   type OpenIDRefreshFlightMethods,
@@ -170,6 +171,7 @@ import {
   type ChooseSharedArtifacts,
   type SharedLinkAccessRecord,
 } from './share';
+import { createSearchMethods, type SearchMethods } from './search';
 /* Tier 1 — Simple CRUD */
 import { createActionMethods, type ActionMethods } from './action';
 import { createHandoffMethods, type HandoffMethods } from './handoff';
@@ -456,7 +458,8 @@ export type AllMethods = {
   MCPAuthorityMethods &
   UsageMethods &
   InsightsMethods &
-  SessionReadStorage;
+  SessionReadStorage &
+  SearchMethods;
 
 /** Dependencies injected from the api layer into createMethods */
 export interface CreateMethodsDeps extends FixedScheduleWrites {
@@ -479,6 +482,8 @@ export interface CreateMethodsDeps extends FixedScheduleWrites {
   isExternalSkillId?: AgentDeps['isExternalSkillId'];
   /** Whether the deployment serves shared links; omitted means enabled. */
   allowSharedLinks?: boolean;
+  /** Returns the search service's port, or `null` until the server has bound it after config loads. */
+  getSearchPort?: () => SearchPort | null;
 }
 
 /**
@@ -542,6 +547,7 @@ export function createMethods(
     getMessages: messageMethods.getMessages,
     deleteMessages: messageMethods.deleteMessages,
     searchMessages: messageMethods.searchMessages,
+    getSearchPort: deps.getSearchPort,
     eraseAgentTriggerDeliveryConversationResults:
       agentTriggerDeliveryMethods.eraseAgentTriggerDeliveryConversationResults,
     prepareAgentTriggerConversationResultErasure:
@@ -711,7 +717,7 @@ export function createMethods(
     ...aclEntryMethods,
     ...systemGrantMethods,
     ...createAuditLogMethods(mongoose),
-    ...createShareMethods(mongoose),
+    ...createShareMethods(mongoose, { getSearchPort: deps.getSearchPort }),
     ...createPluginAuthMethods(mongoose),
     /* Tier 1 */
     ...actionMethods,
@@ -766,6 +772,8 @@ export function createMethods(
     /* Insights */
     ...createInsightsMethods(mongoose),
     ...createUsageMethods(mongoose),
+    /* Search */
+    ...createSearchMethods(mongoose),
   };
 }
 
@@ -930,7 +938,33 @@ export type {
   MCPAuthorityCredentialSourceDocument,
   UsageMethods,
   InsightsMethods,
+  SearchMethods,
 };
+export type {
+  SearchReadOptions,
+  SearchVocabFrequency,
+  SearchTieParams,
+  SearchWindowParams,
+  SearchWindowRange,
+  SearchWindowRow,
+  SearchRecordTokens,
+  SearchMessageText,
+  SearchableMessage,
+  SearchHitConversation,
+  SearchSourceCollection,
+  /* Upstream's top-level `SearchSourceRow` (methods/searchSource) is a different type. */
+  SearchSourceRow as SearchIndexSourceRow,
+  SearchSourceBatchParams,
+  SearchRecordBatchParams,
+  SearchRecordWriteResult,
+  SearchLeaseClaim,
+  SearchVocabBatchRow,
+  SearchStreamPosition,
+  SearchSourceEvent,
+  SearchStreamBatch,
+  WatchSearchSourcesParams,
+  SearchRecordStamp,
+} from './search';
 
 export { recordAgentEventActorReceiptMetric, setAgentEventActorReceiptMetricObserver };
 

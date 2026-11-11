@@ -380,6 +380,44 @@ jobs:
           cd packages/data-schemas
           npm run test:ci -- --coverage=false
 
+  test-search-language-stub:
+    # Its own job: `misc/` is outside `test-packages-api`'s jest run, so these suites would
+    # otherwise never run in CI. Uses invented data, never the private one.
+    name: 'Tests: search language pack over invented data'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Use Node.js 24.24.0
+        uses: actions/setup-node@v5
+        with:
+          node-version: '24.24.0'
+
+      - name: Restore node_modules cache
+        id: cache-node-modules
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            node_modules
+            api/node_modules
+            packages/api/node_modules
+            packages/data-provider/node_modules
+            packages/data-schemas/node_modules
+          key: node-modules-backend-${{ runner.os }}-24.24.0-${{ hashFiles('package-lock.json') }}
+
+      - name: Install dependencies
+        if: steps.cache-node-modules.outputs.cache-hit != 'true'
+        run: npm ci
+
+      - name: Restore or build workspace packages
+        uses: ./.github/actions/package-builds
+        with:
+          packages: data-provider data-schemas
+
+      - name: Run suite
+        run: npm run -w @librechat/api test:search-quality -- misc/search-quality/is.pack misc/search-quality/scoring
+
   test-packages-api:
     name: 'Tests: @librechat/api (shard ${{ matrix.shard }}/4)'
     runs-on: ubuntu-latest

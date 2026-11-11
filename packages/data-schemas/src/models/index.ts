@@ -30,6 +30,7 @@ import { createAgentTriggerUserPurgeModel } from './triggerUserPurge';
 import { createRefreshTokenBridgeModel } from './refreshTokenBridge';
 import { createUsageModel, createUsageCoverageModel } from './usage';
 import { createIntegrationAccountModel } from './integrationAccount';
+import { createConversationSearchModel } from './conversationSearch';
 import { createAgentTriggerDeliveryModel } from './triggerDelivery';
 import { createAgentEventSubscriptionModel } from './subscription';
 import { createToolApprovalGrantModel } from './toolApprovalGrant';
@@ -42,6 +43,7 @@ import { createConversationTagModel } from './conversationTag';
 import { createCodeEnvironmentModel } from './codeEnvironment';
 import { createSkillRevisionModel } from './skillRevision';
 import { createSkillDeletionModel } from './skillDeletion';
+import { createMessageSearchModel } from './messageSearch';
 import { createAgentCategoryModel } from './agentCategory';
 import { createResponseScopeModel } from './responseScope';
 import { createChannelScopeModel } from './channelScope';
@@ -56,6 +58,8 @@ import { createSystemGrantModel } from './systemGrant';
 import { createMCPAudienceModel } from './mcpAudience';
 import { createAgentEventLogModel } from './eventLog';
 import { createAgentEventWatchModel } from './watch';
+import { createSearchVocabModel } from './searchVocab';
+import { createSearchStateModel } from './searchState';
 import { createPluginAuthModel } from './pluginAuth';
 import { createSharedLinkModel } from './sharedLink';
 import { createAccessRoleModel } from './accessRole';
@@ -179,6 +183,10 @@ export function createModels(mongoose: typeof import('mongoose')): {
   ItemUsage: ReturnType<typeof createUsageModel>;
   RunBudget: ReturnType<typeof createRunBudgetModel>;
   ResourceLock: ReturnType<typeof createResourceLockModel>;
+  MessageSearch: ReturnType<typeof createMessageSearchModel>;
+  ConversationSearch: ReturnType<typeof createConversationSearchModel>;
+  SearchVocab: ReturnType<typeof createSearchVocabModel>;
+  SearchState: ReturnType<typeof createSearchStateModel>;
 } {
   const models = {
     User: createUserModel(mongoose),
@@ -267,6 +275,10 @@ export function createModels(mongoose: typeof import('mongoose')): {
     UsageCoverage: createUsageCoverageModel(mongoose),
     RunBudget: createRunBudgetModel(mongoose),
     ResourceLock: createResourceLockModel(mongoose),
+    MessageSearch: createMessageSearchModel(mongoose),
+    ConversationSearch: createConversationSearchModel(mongoose),
+    SearchVocab: createSearchVocabModel(mongoose),
+    SearchState: createSearchStateModel(mongoose),
   };
   /**
    * Background index builds fail silently unless an 'index' listener is

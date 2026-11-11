@@ -15,6 +15,7 @@ import type {
 } from 'mongoose';
 import type { CodeApprovalMode, TConversationChannel } from 'librechat-data-provider';
 import type { ClientSession, QueryOptions } from 'mongoose';
+import type { SearchReason } from 'librechat-data-provider';
 import type { SearchParams } from 'meilisearch';
 import type {
   IAgentEventActorCheckpoint,
@@ -34,6 +35,7 @@ import type {
   ISubagentThreadReservation,
   IUser,
 } from '~/types';
+import type { SearchContext, SearchPort, SearchPortMatches } from '~/types/search';
 import type { SchemaWithMeiliMethods } from '~/models/plugins/mongoMeili';
 import type { ChatProjectAccessMethods } from './chatProjectAccess';
 import type { FixedScheduleWrites } from './fixedSchedule';
@@ -73,6 +75,7 @@ import { createChatProjectAccessMethods } from './chatProjectAccess';
 import { prepareSubagentContentDeletion } from './subagentContent';
 import { createChatPublicationMethods } from './chatPublication';
 import { allowsLegacyProjection } from '~/common/legacySearch';
+import { isSearchError, SearchError } from '~/utils/searchError';
 import { tenantSafeBulkWrite } from '~/utils/tenantBulkWrite';
 import { holdFiles, holdRows, holdScope } from './fileHolds';
 import { createConversationRetention } from './retention';
@@ -650,8 +653,16 @@ export interface ConversationMethods extends ReturnType<typeof createChatPublica
       endpoints?: string[];
       hasFiles?: boolean;
       sharedOnly?: boolean;
+      /** Present when a search backend may serve this request. */
+      searchContext?: SearchContext;
     },
-  ): Promise<{ conversations: IConversation[]; nextCursor: string | null }>;
+  ): Promise<{
+    conversations: IConversation[];
+    nextCursor: string | null;
+    /** Message search failed, so only title matches are included. */
+    partial?: boolean;
+    reason?: SearchReason;
+  }>;
   getConvosQueried(
     user: string,
     convoIds: Array<{ conversationId: string }> | null,
@@ -934,6 +945,8 @@ export interface ConversationMethodDeps
   allowSharedLinks?: boolean;
   /** Decides which projects a user may file chats in; omitted, groups are read uncached. */
   projectAccess?: Pick<ChatProjectAccessMethods, 'filterFilingProjects'>;
+  /** Returns the search service's port, or `null` until the server has bound it after config loads. */
+  getSearchPort?: () => SearchPort | null;
 }
 
 export function createConversationMethods(
@@ -4517,6 +4530,7 @@ export function createConversationMethods(
       endpoints,
       hasFiles,
       sharedOnly,
+      searchContext,
     }: {
       cursor?: string | null;
       limit?: number;
@@ -4532,6 +4546,7 @@ export function createConversationMethods(
       endpoints?: string[];
       hasFiles?: boolean;
       sharedOnly?: boolean;
+      searchContext?: SearchContext;
     } = {},
   ) {
     const Conversation = mongoose.models.Conversation as Model<IConversation> &
@@ -4596,83 +4611,109 @@ export function createConversationMethods(
     filters.push(getVisibleConversationRetentionFilter());
     filters.push(getHumanConversationFilter());
 
+    let searchAdditions: Pick<SearchPortMatches, 'partial' | 'reason'> = {};
     if (search) {
       try {
-        const searchParams: SearchParams = {
-          filter: `user = "${escapeMeiliFilterValue(user)}"`,
-          limit: MEILI_SEARCH_LIMIT,
-          attributesToRetrieve: ['conversationId', 'originalConversationId'],
-        };
-        const [convoResults, messageHits] = await Promise.all([
-          Conversation.meiliSearch(search, searchParams),
-          deps?.searchMessages
-            ? deps
-                .searchMessages(search, {
-                  ...searchParams,
-                  attributesToRetrieve: ['messageId', 'conversationId'],
-                })
-                .then(
-                  (results) => (Array.isArray(results.hits) ? results.hits : []),
-                  (error) => {
-                    logger.error(
-                      '[getConvosByCursor] Message search failed, using title matches only',
-                      error,
-                    );
-                    return [];
-                  },
-                )
-            : [],
-        ]);
-        const matchingIds = new Set<string>();
-        for (const hit of convoResults.hits ?? []) {
-          if (typeof hit.conversationId === 'string') {
-            matchingIds.add(hit.conversationId);
+        /* `null` from the port means Meilisearch serves, and today's code below runs unchanged. */
+        const portMatches = searchContext
+          ? await Promise.resolve(
+              (deps?.getSearchPort?.() ?? null)?.conversationMatches(searchContext, search),
+            ).catch((portError: unknown) => {
+              /* Whatever the port throws is a failed search, and its text never reaches the log below. */
+              throw isSearchError(portError) ? portError : new SearchError('search_failed');
+            })
+          : null;
+        if (portMatches) {
+          searchAdditions = {
+            ...(portMatches.partial ? { partial: true } : {}),
+            ...(portMatches.reason ? { reason: portMatches.reason } : {}),
+          };
+          if (!portMatches.conversationIds.length) {
+            return { conversations: [], nextCursor: null, ...searchAdditions };
           }
-        }
-        const pairs = new Map<string, Set<string>>();
-        for (const { messageId, conversationId } of messageHits) {
-          if (
-            typeof messageId !== 'string' ||
-            typeof conversationId !== 'string' ||
-            matchingIds.has(conversationId)
-          )
-            continue;
-          const ids = pairs.get(messageId) ?? new Set<string>();
-          ids.add(conversationId);
-          pairs.set(messageId, ids);
-        }
-        if (pairs.size) {
-          try {
-            const messages = await mongoose
-              .model<IMessage>('Message')
-              .find({
-                user,
-                messageId: { $in: [...pairs.keys()] },
-                ...buildRetentionVisibilityFilter<IMessage>(),
-                subagentTask: { $exists: false },
-              })
-              .select('messageId conversationId privacyRevision finish_reason -_id')
-              .read('primary')
-              .lean();
-            for (const row of messages) {
-              if (
-                pairs.get(row.messageId)?.has(row.conversationId) &&
-                allowsLegacyProjection(row)
-              ) {
-                matchingIds.add(row.conversationId);
-              }
+          filters.push({
+            conversationId: { $in: portMatches.conversationIds },
+          } as QueryFilter<IConversation>);
+        } else {
+          const searchParams: SearchParams = {
+            filter: `user = "${escapeMeiliFilterValue(user)}"`,
+            limit: MEILI_SEARCH_LIMIT,
+            attributesToRetrieve: ['conversationId', 'originalConversationId'],
+          };
+          const [convoResults, messageHits] = await Promise.all([
+            Conversation.meiliSearch(search, searchParams),
+            deps?.searchMessages
+              ? deps
+                  .searchMessages(search, {
+                    ...searchParams,
+                    attributesToRetrieve: ['messageId', 'conversationId'],
+                  })
+                  .then(
+                    (results) => (Array.isArray(results.hits) ? results.hits : []),
+                    (error) => {
+                      logger.error(
+                        '[getConvosByCursor] Message search failed, using title matches only',
+                        error,
+                      );
+                      return [];
+                    },
+                  )
+              : [],
+          ]);
+          const matchingIds = new Set<string>();
+          for (const hit of convoResults.hits ?? []) {
+            if (typeof hit.conversationId === 'string') {
+              matchingIds.add(hit.conversationId);
             }
-          } catch {
-            logger.warn('[getConvosByCursor] Message hydration failed, using title matches only');
           }
+          const pairs = new Map<string, Set<string>>();
+          for (const { messageId, conversationId } of messageHits) {
+            if (
+              typeof messageId !== 'string' ||
+              typeof conversationId !== 'string' ||
+              matchingIds.has(conversationId)
+            )
+              continue;
+            const ids = pairs.get(messageId) ?? new Set<string>();
+            ids.add(conversationId);
+            pairs.set(messageId, ids);
+          }
+          if (pairs.size) {
+            try {
+              const messages = await mongoose
+                .model<IMessage>('Message')
+                .find({
+                  user,
+                  messageId: { $in: [...pairs.keys()] },
+                  ...buildRetentionVisibilityFilter<IMessage>(),
+                  subagentTask: { $exists: false },
+                })
+                .select('messageId conversationId privacyRevision finish_reason -_id')
+                .read('primary')
+                .lean();
+              for (const row of messages) {
+                if (
+                  pairs.get(row.messageId)?.has(row.conversationId) &&
+                  allowsLegacyProjection(row)
+                ) {
+                  matchingIds.add(row.conversationId);
+                }
+              }
+            } catch {
+              logger.warn('[getConvosByCursor] Message hydration failed, using title matches only');
+            }
+          }
+          if (!matchingIds.size) {
+            return { conversations: [], nextCursor: null };
+          }
+          filters.push({
+            conversationId: { $in: [...matchingIds] },
+          });
         }
-        if (!matchingIds.size) {
-          return { conversations: [], nextCursor: null };
-        }
-        filters.push({
-          conversationId: { $in: [...matchingIds] },
-        });
       } catch (error) {
+        if (isSearchError(error)) {
+          throw error;
+        }
         logger.error('[getConvosByCursor] Error during meiliSearch', error);
         throw new Error('Error during meiliSearch');
       }
@@ -4940,7 +4981,7 @@ export function createConversationMethods(
         await attachSharedFlags(user, convos);
       }
 
-      return { conversations: convos, nextCursor };
+      return { conversations: convos, nextCursor, ...searchAdditions };
     } catch (error) {
       logger.error('[getConvosByCursor] Error getting conversations', error);
       throw new Error('Error getting conversations');
