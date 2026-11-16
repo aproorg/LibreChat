@@ -14,6 +14,7 @@ const {
   handleMessageEdit,
   GenerationJobManager,
   countTokens,
+  readSearchCursor,
   exportBrowserFeedback,
   mergeQuotedTextForCount,
   requireFeedbackEnabled,
@@ -227,7 +228,8 @@ router.get('/', async (req, res) => {
         ),
       };
     } else if (search) {
-      const searched = await req.app.locals.search?.messages(req, res, search, cursor);
+      const searchCursor = readSearchCursor(req);
+      const searched = await req.app.locals.search?.messages(req, res, search, searchCursor);
       if (searched) {
         return res.status(searched.status).json(searched.body);
       }
@@ -238,7 +240,7 @@ router.get('/', async (req, res) => {
         res,
         search,
         limit,
-        () => searchCurrentMessages(db, { user, search, cursor, limit }),
+        () => searchCurrentMessages(db, { user, search, cursor: searchCursor, limit }),
         getAzureResponseEndpoint(process.env),
       );
     } else {
