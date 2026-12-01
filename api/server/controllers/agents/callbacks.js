@@ -35,7 +35,7 @@ const {
   captureSubagentIdentity,
   collectToolCallIds,
   createToolTimingAdapter,
-  handleRemoteToolCards,
+  withRemoteToolCards,
 } = require('@librechat/api');
 const { processFileCitations } = require('~/server/services/Files/Citations');
 const { processCodeOutput, runPreviewFinalize } = require('~/server/services/Files/Code/process');
@@ -699,15 +699,13 @@ function getDefaultHandlers({
        * @param {StreamEventData} data - The event data.
        * @param {GraphRunnableConfig['configurable']} [metadata] The runnable metadata.
        */
-      handle: async (event, data, metadata, graph) => {
-        await handleRemoteToolCards(data, metadata, graph, async () => {
-          aggregateContent({ event, data });
-          if (checkIfLastAgent(metadata?.last_agent_id, metadata?.langgraph_node)) {
-            await emitForJob({ event, data });
-          } else if (!metadata?.hide_sequential_outputs) {
-            await emitForJob({ event, data });
-          }
-        });
+      handle: async (event, data, metadata) => {
+        aggregateContent({ event, data });
+        if (checkIfLastAgent(metadata?.last_agent_id, metadata?.langgraph_node)) {
+          await emitForJob({ event, data });
+        } else if (!metadata?.hide_sequential_outputs) {
+          await emitForJob({ event, data });
+        }
       },
     },
     [GraphEvents.ON_REASONING_DELTA]: {
@@ -893,6 +891,9 @@ function getDefaultHandlers({
     };
   }
 
+  handlers[GraphEvents.ON_MESSAGE_DELTA] = withRemoteToolCards(
+    handlers[GraphEvents.ON_MESSAGE_DELTA],
+  );
   return handlers;
 }
 
