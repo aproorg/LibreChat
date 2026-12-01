@@ -17,6 +17,7 @@ jest.mock('@librechat/api', () => ({
     res.write(chunk);
     return true;
   },
+  withRemoteToolCards: (handler) => handler,
   sendEvent: jest.fn(),
   writeAttachmentEvent: jest.fn(),
   createOwnedToolEndHandler: jest.fn((callback) => ({ handle: callback })),
