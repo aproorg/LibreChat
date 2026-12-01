@@ -35,6 +35,7 @@ const {
   captureSubagentIdentity,
   collectToolCallIds,
   createToolTimingAdapter,
+  withRemoteToolCards,
 } = require('@librechat/api');
 const { processFileCitations } = require('~/server/services/Files/Citations');
 const { processCodeOutput, runPreviewFinalize } = require('~/server/services/Files/Code/process');
@@ -890,6 +891,9 @@ function getDefaultHandlers({
     };
   }
 
+  handlers[GraphEvents.ON_MESSAGE_DELTA] = withRemoteToolCards(
+    handlers[GraphEvents.ON_MESSAGE_DELTA],
+  );
   return handlers;
 }
 
