@@ -34,6 +34,7 @@ const {
   executeWorkspaceTool,
   selectCodeFiles,
   getCodeFileInfo,
+  execSandboxCommand: execSandboxCommandWithDeps,
   getCodeFileContextLine,
   appendCodeFileContextLine,
   getUploadedCodeEnvFilename,
@@ -1633,68 +1634,14 @@ async function writeSandboxFile({
   }
 }
 
-/**
- * Runs one bash command in the code-execution sandbox and returns its raw output.
- *
- * @param {Object} params
- * @param {string} params.code - Bash source to run.
- * @param {string} [params.session_id] - Sandbox session id from the seeded context.
- * @param {Array<{id: string, name: string, session_id?: string}>} [params.files] - File refs to mount.
- * @param {ServerRequest} [params.req] - Current authenticated request, used to mint Code API auth.
- * @returns {Promise<{stdout: string, stderr: string} | null>} `null` when codeapi is unavailable.
- */
-async function execSandboxCommand({
-  code,
-  session_id,
-  files,
-  runtime_session_hint,
-  codeApiBaseUrl,
-  executionProfile,
-  bridgeWorkerId,
-  req,
-}) {
-  const baseURL = codeApiBaseUrl ?? getCodeBaseURL();
-  if (!baseURL) {
-    return null;
-  }
-
-  /** @type {Record<string, unknown>} */
-  const postData = { lang: 'bash', code };
-  if (session_id) {
-    postData.session_id = session_id;
-  }
-  if (runtime_session_hint) {
-    postData.runtime_session_hint = runtime_session_hint;
-  }
-  if (files && files.length > 0) {
-    postData.files = files;
-  }
-
-  try {
-    const authHeaders = await getCodeApiAuthHeaders(req, bridgeWorkerId);
-    const response = await axios({
-      method: 'post',
-      url: `${baseURL}/exec`,
-      data: postData,
-      headers: {
-        'Content-Type': 'application/json',
-        'User-Agent': 'LibreChat/1.0',
-        ...authHeaders,
-        ...(executionProfile ? codeExecutionHeaders({ executionProfile, bridgeWorkerId }) : {}),
-      },
-      httpAgent: codeServerHttpAgent,
-      httpsAgent: codeServerHttpsAgent,
-      timeout: 15000,
-    });
-    const result = response?.data ?? {};
-    return {
-      stdout: result.stdout == null ? '' : String(result.stdout),
-      stderr: result.stderr == null ? '' : String(result.stderr),
-    };
-  } catch (error) {
-    logAxiosError({ message: 'Error running sandbox command', error });
-    throw error;
-  }
+/** Runs one bash command in the code-execution sandbox; `null` when codeapi is unavailable. */
+function execSandboxCommand(params) {
+  return execSandboxCommandWithDeps(params, {
+    request: axios,
+    getBaseURL: getCodeBaseURL,
+    getAuthHeaders: getCodeApiAuthHeaders,
+    logAxiosError,
+  });
 }
 
 module.exports = {
