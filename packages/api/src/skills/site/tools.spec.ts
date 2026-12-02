@@ -8,6 +8,7 @@ import {
   handleSiteSkillToolCall,
   getSiteSkillToolDefinitions,
 } from './tools';
+import { handleSiteSkillShare, handleSiteSkillVersions, handleSiteSkillRestore } from './manage';
 import { isCodeSessionToolName } from '~/agents/tools';
 import { injectSkillCatalog } from '~/agents/skills';
 import { createSkillsSiteClient } from './client';
@@ -516,5 +517,197 @@ describe('handleSiteSkillUpdate', () => {
   it('passes the site refusal of the PUT on', async () => {
     const { out } = await update(args, [ok(current), { status: 403 }]);
     expect(out).toMatchObject({ ok: false, code: 'not_allowed' });
+  });
+});
+
+describe('share, versions and restore', () => {
+  const current = skill({ files: [{ path: 'SKILL.md', content: 'old', binary: false }] });
+  const base = { id: 'u1~offers', name: 'offers' };
+  const skillUrl = `https://api.example.test/skills/${encodeURIComponent('u1~offers')}`;
+  const groups = [
+    { id: 'g1', name: 'Sales' },
+    { id: 'g2', name: 'Support' },
+  ];
+  const versionRows = [
+    { id: 'v2', savedAt: '2026-12-01T10:00:00Z', savedByDisplayName: 'Una', cause: 'save' },
+    { id: 'v1', savedAt: '2026-11-30T10:00:00Z', savedByDisplayName: 'Una', cause: 'upload' },
+  ];
+  type Handle = typeof handleSiteSkillShare;
+  type Sent = { method: string; url: string; data: unknown };
+  const call = async (
+    handle: Handle,
+    args: unknown,
+    responses: Array<{ status: number; data?: unknown }>,
+  ) => {
+    const { request } = setup(responses);
+    const client = createSkillsSiteClient({
+      apiUrl: 'https://api.example.test',
+      getIdToken: async () => TOKEN,
+      http: { request } as never,
+    });
+    const out = JSON.parse(await handle({ args, client, siteUrl: SITE }));
+    const sent = (request.mock.calls as unknown as Array<[Sent]>).map(([c]) => c);
+    return { out, sent };
+  };
+  const sharedBack = skill({
+    sharing: { level: 'groups', groups: ['g2', 'g1'] },
+    sharedGroups: groups,
+    files: [{ path: 'SKILL.md', content: 'old', binary: false }],
+  });
+  const groupsShare = (names: string[]) => ({
+    ...base,
+    sharing: { level: 'groups', groups: names },
+  });
+
+  it('resolves group names to ids, PUTs the sharing and answers with the groups by name', async () => {
+    const { out, sent } = await call(handleSiteSkillShare, groupsShare(['Support', 'Sales']), [
+      ok(current),
+      ok(groups),
+      ok(sharedBack),
+    ]);
+    expect(sent[2].method).toBe('PUT');
+    expect(sent[2].url).toBe(`${skillUrl}/sharing`);
+    expect(sent[2].data).toEqual({ level: 'groups', groups: ['g2', 'g1'] });
+    expect(out.ok).toBe(true);
+    expect(out.skill.sharing).toEqual({ level: 'groups', groups: ['g2', 'g1'] });
+    expect(out.skill.sharedGroups).toEqual(groups);
+    expect(out.skill.files).toBeUndefined();
+  });
+
+  // catches silently dropping the unknown name and sharing with the rest
+  it('answers unknown_group naming the unknown names, and sends no PUT', async () => {
+    const { out, sent } = await call(
+      handleSiteSkillShare,
+      groupsShare(['Sales', 'Nope', 'Ghosts']),
+      [ok(current), ok(groups)],
+    );
+    expect(out.code).toBe('unknown_group');
+    expect(out.hint).toContain('Nope');
+    expect(out.hint).toContain('Ghosts');
+    expect(out.hint).not.toContain('Sales');
+    expect(sent.map((c) => c.method)).toEqual(['GET', 'GET']);
+  });
+
+  // catches a case-insensitive, trimmed or prefix match that would share with the wrong group
+  it.each([['sales'], ['Sal'], ['Sales ']])(
+    'does not match the group name %j loosely',
+    async (n) => {
+      const { out, sent } = await call(handleSiteSkillShare, groupsShare([n]), [
+        ok(current),
+        ok(groups),
+      ]);
+      expect(out.code).toBe('unknown_group');
+      expect(sent).toHaveLength(2);
+    },
+  );
+
+  // catches picking the first of two groups that carry the same name
+  it('answers unknown_group when two groups carry the name', async () => {
+    const twins = [...groups, { id: 'g3', name: 'Sales' }];
+    const { out, sent } = await call(handleSiteSkillShare, groupsShare(['Sales']), [
+      ok(current),
+      ok(twins),
+    ]);
+    expect(out.code).toBe('unknown_group');
+    expect(sent).toHaveLength(2);
+  });
+
+  it.each([[{ level: 'private' }], [{ level: 'everyone' }]])(
+    'PUTs %j without listing groups',
+    async (sharing) => {
+      const { out, sent } = await call(handleSiteSkillShare, { ...base, sharing }, [
+        ok(current),
+        ok({ ...current, sharing }),
+      ]);
+      expect(out.ok).toBe(true);
+      expect(sent.map((c) => c.method)).toEqual(['GET', 'PUT']);
+      expect(sent[1].data).toEqual(sharing);
+    },
+  );
+
+  // catches skipping the name check: the id alone would then be trusted
+  it('answers name_mismatch for share, versions and restore without a write', async () => {
+    const inputs: Array<[Handle, unknown]> = [
+      [handleSiteSkillShare, { ...base, name: 'other', sharing: { level: 'everyone' } }],
+      [handleSiteSkillVersions, { ...base, name: 'other' }],
+      [handleSiteSkillRestore, { ...base, name: 'other', versionId: 'v1' }],
+    ];
+    for (const [handle, args] of inputs) {
+      const { out, sent } = await call(handle, args, [ok(current)]);
+      expect(out.code).toBe('name_mismatch');
+      expect(sent).toHaveLength(1);
+    }
+  });
+
+  it.each([
+    ['share with no groups', handleSiteSkillShare, groupsShare([])],
+    ['share with a bad level', handleSiteSkillShare, { ...base, sharing: { level: 'world' } }],
+    ['versions without a name', handleSiteSkillVersions, { id: 'u1~offers' }],
+    ['restore without a version', handleSiteSkillRestore, base],
+    ['restore with an empty version', handleSiteSkillRestore, { ...base, versionId: '' }],
+  ])('answers bad_request for %s without any call', async (_l, handle, args) => {
+    const { out, sent } = await call(handle, args, []);
+    expect(out.code).toBe('bad_request');
+    expect(sent).toHaveLength(0);
+  });
+
+  it('passes a groups failure on and sends no PUT', async () => {
+    const { out, sent } = await call(handleSiteSkillShare, groupsShare(['Sales']), [
+      ok(current),
+      { status: 503 },
+    ]);
+    expect(out.code).toBe('store_unavailable');
+    expect(sent).toHaveLength(2);
+  });
+
+  it('passes the refusal of the sharing PUT on', async () => {
+    const { out } = await call(handleSiteSkillShare, { ...base, sharing: { level: 'everyone' } }, [
+      ok(current),
+      { status: 403 },
+    ]);
+    expect(out).toMatchObject({ ok: false, code: 'not_allowed' });
+  });
+
+  it('lists the versions after the name check', async () => {
+    const { out, sent } = await call(handleSiteSkillVersions, base, [ok(current), ok(versionRows)]);
+    expect(out).toEqual({ ok: true, versions: versionRows });
+    expect(sent[1].method).toBe('GET');
+    expect(sent[1].url).toBe(`${skillUrl}/versions`);
+  });
+
+  it('answers not_found for versions of a skill that is gone', async () => {
+    const { out } = await call(handleSiteSkillVersions, base, [{ status: 404 }]);
+    expect(out.code).toBe('not_found');
+  });
+
+  it('POSTs the restore with the version id and answers with the skill', async () => {
+    const { out, sent } = await call(handleSiteSkillRestore, { ...base, versionId: 'v1' }, [
+      ok(current),
+      ok(current),
+    ]);
+    expect(sent[1].method).toBe('POST');
+    expect(sent[1].url).toBe(`${skillUrl}/restore`);
+    expect(sent[1].data).toEqual({ versionId: 'v1' });
+    expect(out.ok).toBe(true);
+    expect(out.skill).toMatchObject({
+      id: 'u1~offers',
+      name: 'offers',
+      sharing: { level: 'private' },
+    });
+    expect(out.skill.files).toBeUndefined();
+  });
+
+  it('answers not_found when the version is gone', async () => {
+    const { out } = await call(handleSiteSkillRestore, { ...base, versionId: 'v9' }, [
+      ok(current),
+      { status: 404 },
+    ]);
+    expect(out.code).toBe('not_found');
+  });
+
+  it('is not a code-session tool for any of the three', () => {
+    for (const n of ['skills_site_share', 'skills_site_versions', 'skills_site_restore']) {
+      expect(isCodeSessionToolName(n)).toBe(false);
+    }
   });
 });

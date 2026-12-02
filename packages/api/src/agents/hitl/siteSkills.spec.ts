@@ -101,9 +101,27 @@ describe('registered site skill approval hook in a run', () => {
     ['allow-all', { enabled: true, mode: 'default', allow: ['*'] }],
     ['bypass', { enabled: true, mode: 'bypass' }],
     ['bypass with allow-all', { enabled: true, mode: 'bypass', allow: ['*'] }],
-  ])('asks for skills_site_update under %s', async (_label, policy) => {
+  ])('asks for update, share and restore under %s', async (_label, policy) => {
     registerSiteSkillApprovalHook();
-    await expect(decide(policy, 'skills_site_update')).resolves.toBe('ask');
+    for (const name of ['skills_site_update', 'skills_site_share', 'skills_site_restore']) {
+      await expect(decide(policy, name)).resolves.toBe('ask');
+    }
+  });
+
+  test.each(['skills_site_share', 'skills_site_restore'])(
+    'allow-all lets %s through without the registered hook',
+    async (name) => {
+      await expect(decide({ enabled: true, mode: 'default', allow: ['*'] }, name)).resolves.toBe(
+        'allow',
+      );
+    },
+  );
+
+  test('does not ask for versions under allow-all', async () => {
+    registerSiteSkillApprovalHook();
+    await expect(
+      decide({ enabled: true, mode: 'default', allow: ['*'] }, 'skills_site_versions'),
+    ).resolves.toBe('allow');
   });
 
   // control: proves the ask above comes from the hook, not from the policy

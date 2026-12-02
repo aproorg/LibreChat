@@ -254,3 +254,77 @@ describe('site skill save through the tool-execute handler', () => {
     expect(request).not.toHaveBeenCalled();
   });
 });
+
+describe('site skill share, versions and restore through the tool-execute handler', () => {
+  type Sent = { method: string; url: string; headers: { Authorization: string }; data?: unknown };
+  const full = { ...summary, files: [{ path: 'SKILL.md', content: 'old', binary: false }] };
+  const versions = [
+    { id: 'v1', savedAt: '2026-11-30T10:00:00Z', savedByDisplayName: 'Una', cause: 'save' },
+  ];
+  const ident = { id: 'u1~offers', name: 'offers' };
+
+  // No sandbox is wired and code execution is off: none of the three may need one.
+  const run = async (name: string, args: unknown, replies: unknown[]) => {
+    const request = jest.fn(async (_config: Sent) => ({
+      status: 200,
+      data: replies.shift(),
+    }));
+    const handler = createToolExecuteHandler({
+      loadTools: jest.fn(async () => ({
+        loadedTools: [] as never[],
+        configurable: { req: person('u1'), codeEnvAvailable: false },
+      })),
+      siteSkills: {
+        siteUrl: SITE,
+        getClient: () =>
+          createSkillsSiteClient({
+            apiUrl: API,
+            http: { request } as never,
+            getIdToken: async () => 'id-token-una',
+          }),
+      },
+    });
+    const [result] = await new Promise<ToolExecuteResult[]>((resolve, reject) => {
+      handler.handle('on_tool_execute', {
+        toolCalls: [{ id: 't1', name, args }],
+        resolve,
+        reject,
+      } as ToolExecuteBatchRequest);
+    });
+    return { result, sent: request.mock.calls.map(([c]) => c) };
+  };
+
+  it('shares by group name: PUT /skills/{id}/sharing with the group id and the persons token', async () => {
+    const shared = { ...full, sharing: { level: 'groups', groups: ['g1'] } };
+    const { result, sent } = await run(
+      'skills_site_share',
+      { ...ident, sharing: { level: 'groups', groups: ['Sales'] } },
+      [full, [{ id: 'g1', name: 'Sales' }], shared],
+    );
+    expect(result.status).toBe('success');
+    expect(JSON.parse(result.content as string)).toMatchObject({
+      ok: true,
+      skill: { id: 'u1~offers', sharing: { level: 'groups' } },
+    });
+    const put = sent.find((c) => c.method === 'PUT');
+    expect(put?.url).toBe(`${API}/skills/${encodeURIComponent('u1~offers')}/sharing`);
+    expect(put?.data).toEqual({ level: 'groups', groups: ['g1'] });
+    expect(put?.headers.Authorization).toBe('Bearer id-token-una');
+  });
+
+  it('lists versions: GET /skills/{id}/versions', async () => {
+    const { result, sent } = await run('skills_site_versions', ident, [full, versions]);
+    expect(JSON.parse(result.content as string)).toEqual({ ok: true, versions });
+    expect(sent[1].url).toBe(`${API}/skills/${encodeURIComponent('u1~offers')}/versions`);
+  });
+
+  it('restores: POST /skills/{id}/restore with the version id', async () => {
+    const { result, sent } = await run('skills_site_restore', { ...ident, versionId: 'v1' }, [
+      full,
+      full,
+    ]);
+    expect(JSON.parse(result.content as string)).toMatchObject({ ok: true });
+    expect(sent[1].method).toBe('POST');
+    expect(sent[1].data).toEqual({ versionId: 'v1' });
+  });
+});

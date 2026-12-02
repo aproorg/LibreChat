@@ -2793,3 +2793,57 @@ describe('injectSkillCatalog update tool gate', () => {
     expect(result.toolNames).not.toContain('skills_site_update');
   });
 });
+
+describe('injectSkillCatalog share, versions and restore gate', () => {
+  const run = async (codeEnvAvailable?: boolean, siteSkillUpdateAvailable?: boolean) => {
+    const toolRegistry = new Map();
+    const result = await injectSkillCatalog({
+      agent: { id: 'a', instructions: '' } as never,
+      toolDefinitions: undefined,
+      toolRegistry: toolRegistry as never,
+      accessibleSkillIds: [new Types.ObjectId()],
+      contextWindowTokens: 200_000,
+      listSkillsByAccess: jest.fn(async () => ({ skills: [], has_more: false, after: null })),
+      siteSkillsAvailable: true,
+      codeEnvAvailable,
+      siteSkillUpdateAvailable,
+    });
+    return { names: result.toolDefinitions?.map((d) => d.name) ?? [], toolRegistry, result };
+  };
+
+  it.each([
+    ['code execution is on', true],
+    ['code execution is off', false],
+    ['code execution is unset', undefined],
+  ])('offers share and restore when tool approval is on and %s', async (_l, code) => {
+    const { names, toolRegistry, result } = await run(code, true);
+    for (const n of ['skills_site_share', 'skills_site_restore']) {
+      expect(names).toContain(n);
+      expect(toolRegistry.has(n)).toBe(true);
+      expect(result.toolNames).toContain(n);
+    }
+  });
+
+  it.each([
+    ['off', false],
+    ['unset', undefined],
+  ])('does not offer share or restore when tool approval is %s', async (_l, approval) => {
+    const { names, toolRegistry, result } = await run(true, approval);
+    for (const n of ['skills_site_share', 'skills_site_restore']) {
+      expect(names).not.toContain(n);
+      expect(toolRegistry.has(n)).toBe(false);
+      expect(result.toolNames).not.toContain(n);
+    }
+  });
+
+  it.each([
+    ['approval on', true, true],
+    ['approval off', true, false],
+    ['no code execution or approval', undefined, undefined],
+  ])('offers versions with %s', async (_l, code, approval) => {
+    const { names, toolRegistry, result } = await run(code, approval);
+    expect(names).toContain('skills_site_versions');
+    expect(toolRegistry.has('skills_site_versions')).toBe(true);
+    expect(result.toolNames).toContain('skills_site_versions');
+  });
+});

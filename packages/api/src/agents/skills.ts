@@ -13,7 +13,10 @@ import type { Types } from 'mongoose';
 import {
   getSiteSkillToolDefinitions,
   getSiteSkillSaveToolDefinition,
+  getSiteSkillShareToolDefinition,
   getSiteSkillUpdateToolDefinition,
+  getSiteSkillRestoreToolDefinition,
+  getSiteSkillVersionsToolDefinition,
 } from '~/skills/site';
 import { getSkillToolDefinition, isSkillToolAvailable, registerCodeExecutionTools } from './tools';
 import { createSkillContentDigest } from './compatibility';
@@ -703,9 +706,13 @@ export async function injectSkillCatalog(
   const siteSkillTools = siteSkillsAvailable
     ? [
         ...getSiteSkillToolDefinitions(),
+        getSiteSkillVersionsToolDefinition(),
         ...(codeEnvAvailable === true ? [getSiteSkillSaveToolDefinition()] : []),
         ...(codeEnvAvailable === true && siteSkillUpdateAvailable
           ? [getSiteSkillUpdateToolDefinition()]
+          : []),
+        ...(siteSkillUpdateAvailable
+          ? [getSiteSkillShareToolDefinition(), getSiteSkillRestoreToolDefinition()]
           : []),
       ]
     : [];

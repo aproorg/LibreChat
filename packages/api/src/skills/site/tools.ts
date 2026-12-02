@@ -115,7 +115,7 @@ export function getSiteSkillToolDefinitions(): LCTool[] {
   return [SEARCH_DEF, READ_DEF];
 }
 
-const HINTS: Record<SiteSkillErrorCode, string> = {
+export const HINTS: Record<SiteSkillErrorCode, string> = {
   login_expired: 'The person must sign in again before the skills site can be used.',
   not_allowed: 'The person is not allowed to see this skill.',
   not_found: 'No such skill. Search again and use the id and name from a result.',
@@ -130,9 +130,17 @@ const HINTS: Record<SiteSkillErrorCode, string> = {
   store_unavailable: 'The skills site is not answering. Try again later.',
 };
 
-const failure = (code: SiteSkillErrorCode) => ({ ok: false, code, hint: HINTS[code] });
+export const failure = (
+  code: SiteSkillErrorCode,
+  hint: string = HINTS[code],
+): { ok: false; code: SiteSkillErrorCode; hint: string } => ({ ok: false, code, hint });
 
-const listed = (siteUrl: string, s: SiteSkill) => ({
+export const listed = (
+  siteUrl: string,
+  s: SiteSkill,
+): Pick<SiteSkill, 'id' | 'name' | 'description' | 'ownerDisplayName' | 'sharing'> & {
+  url: string;
+} => ({
   id: s.id,
   name: s.name,
   description: s.description,

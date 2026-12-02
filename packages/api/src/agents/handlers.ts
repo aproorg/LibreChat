@@ -102,6 +102,15 @@ import {
   isFileResourceToolName,
 } from './tools';
 import {
+  isSiteSkillReadTool,
+  handleSiteSkillToolCall,
+  handleSiteSkillSave,
+  handleSiteSkillUpdate,
+  handleSiteSkillShare,
+  handleSiteSkillRestore,
+  handleSiteSkillVersions,
+} from '~/skills/site';
+import {
   BACKGROUND_TASK_ABORT_GRACE_MS,
   BACKGROUND_TASK_SHUTDOWN_MESSAGE,
   BACKGROUND_TOOL_PRODUCER_HEARTBEAT_MS,
@@ -119,12 +128,6 @@ import {
   contentFilterModelBoundBlockResponse,
   isContentFilterError,
 } from '~/middleware/contentFilter';
-import {
-  isSiteSkillReadTool,
-  handleSiteSkillToolCall,
-  handleSiteSkillSave,
-  handleSiteSkillUpdate,
-} from '~/skills/site';
 import {
   WorkspaceToolHttpError,
   WORKSPACE_EDIT_MAX_COUNT,
@@ -2827,6 +2830,28 @@ async function handleSiteSkillCall(
     name,
     args: tc.args,
     client,
+    siteUrl: options.siteSkills.siteUrl,
+  });
+  return { toolCallId: tc.id, status: 'success', content };
+}
+
+const SITE_SKILL_MANAGE_HANDLERS: Record<string, typeof handleSiteSkillShare> = {
+  [SITE_SKILL_TOOLS.share]: handleSiteSkillShare,
+  [SITE_SKILL_TOOLS.versions]: handleSiteSkillVersions,
+  [SITE_SKILL_TOOLS.restore]: handleSiteSkillRestore,
+};
+
+async function handleSiteSkillManageCall(
+  tc: ToolCallRequest,
+  options: ToolExecuteOptions,
+  req: ServerRequest | undefined,
+): Promise<ToolExecuteResult> {
+  if (!req || !options.siteSkills) {
+    return errorResult(tc, 'The skills site is not configured.');
+  }
+  const content = await SITE_SKILL_MANAGE_HANDLERS[tc.name]({
+    args: tc.args,
+    client: options.siteSkills.getClient(req),
     siteUrl: options.siteSkills.siteUrl,
   });
   return { toolCallId: tc.id, status: 'success', content };
@@ -7430,6 +7455,7 @@ export function createToolExecuteHandler(options: ToolExecuteOptions): EventHand
                     isSiteSkillReadTool(tc.name) ||
                     tc.name === SITE_SKILL_TOOLS.save ||
                     tc.name === SITE_SKILL_TOOLS.update ||
+                    tc.name in SITE_SKILL_MANAGE_HANDLERS ||
                     tc.name === SEARCH_WORKSPACE_TOOL_NAME ||
                     tc.name === LIST_WORKSPACE_FILES_TOOL_NAME ||
                     isFileAuthoringCall
@@ -7464,6 +7490,8 @@ export function createToolExecuteHandler(options: ToolExecuteOptions): EventHand
                         );
                       } else if (isSiteSkillReadTool(tc.name)) {
                         handlerResult = await handleSiteSkillCall(tc, tc.name, options, req);
+                      } else if (tc.name in SITE_SKILL_MANAGE_HANDLERS) {
+                        handlerResult = await handleSiteSkillManageCall(tc, options, req);
                       } else if (
                         tc.name === SITE_SKILL_TOOLS.save ||
                         tc.name === SITE_SKILL_TOOLS.update
