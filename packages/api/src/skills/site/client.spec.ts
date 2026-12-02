@@ -34,7 +34,13 @@ function setup(responses: Array<{ status: number; data?: unknown } | Error>) {
   return { client, request, getIdToken };
 }
 
-type Sent = { url: string; method: string; timeout: number; headers: { Authorization: string } };
+type Sent = {
+  url: string;
+  method: string;
+  timeout: number;
+  maxRedirects: number;
+  headers: { Authorization: string };
+};
 const sent = (request: jest.Mock, i = 0) => request.mock.calls[i][0] as Sent;
 
 describe('createSkillsSiteClient', () => {
@@ -173,6 +179,23 @@ describe('createSkillsSiteClient', () => {
       expect(sent(request).timeout).toBe(15000);
     });
 
+    it('follows no redirects, so the token cannot be carried to another host', async () => {
+      const { client, request } = setup([ok([])]);
+      await client.groups();
+      expect(sent(request).maxRedirects).toBe(0);
+    });
+
+    it('maps a 302 reply to store_unavailable', async () => {
+      const { client } = setup([{ status: 302, data: { message: 'moved' } }]);
+      expect(await client.groups()).toEqual({ ok: false, error: { code: 'store_unavailable' } });
+    });
+
+    it('does not forward the token if a refusal message echoes it', async () => {
+      const { client } = setup([{ status: 422, data: { message: `bad ${TOKEN} header` } }]);
+      const result = await client.importSkill([]);
+      expect(JSON.stringify(result)).not.toContain(TOKEN);
+    });
+
     it.each([
       [403, 'not_allowed'],
       [404, 'not_found'],
@@ -234,6 +257,18 @@ describe('createSkillsSiteClient', () => {
         error: { code: 'name_taken_own' },
       });
       expect(sent(request, 1).url).toBe(`${API}/skills?scope=mine`);
+    });
+
+    it.each([
+      ['name: offers # note', 'offers'],
+      ["name: 'it''s'", "it's"],
+      ['name: "it\'s"', "it's"],
+    ])('reads the name the way the skill parser does: %s', async (line, name) => {
+      const { client } = setup([{ status: 409 }, ok([skill({ name })])]);
+      const result = await client.importSkill([
+        file('SKILL.md', `---\n${line}\ndescription: d\n---\nbody`),
+      ]);
+      expect(result).toEqual({ ok: false, error: { code: 'name_taken_own' } });
     });
 
     it('is name_taken_other when the person holds a different name', async () => {

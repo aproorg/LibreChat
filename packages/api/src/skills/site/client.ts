@@ -15,6 +15,7 @@ import {
   siteSkillReadSchema,
   siteSkillVersionListSchema,
 } from './contracts';
+import { parseSkillMarkdown } from '../parse';
 
 const TIMEOUT_MS = 15000;
 const MESSAGE_MAX = 500;
@@ -47,7 +48,7 @@ const statusCode = (status: number): SiteSkillErrorCode => {
 
 const frontmatterName = (files: SiteSkillFile[]): string | undefined => {
   const main = files.find((f) => f.path === 'SKILL.md');
-  return main?.content.match(/^---\r?\n[\s\S]*?^name:\s*["']?([^\r\n"']+?)["']?\s*$/m)?.[1];
+  return main ? parseSkillMarkdown(main.content).name || undefined : undefined;
 };
 
 const skillPath = (id: SiteSkillId | string) => `/skills/${encodeURIComponent(id)}`;
@@ -60,7 +61,7 @@ function createCaller({ apiUrl, getIdToken, http }: SkillsSiteClientDeps) {
     path: string,
     data: unknown,
     forceRefresh: boolean,
-  ): Promise<AxiosResponse | 'no_token' | 'unreachable'> {
+  ): Promise<{ res: AxiosResponse; token: string } | 'no_token' | 'unreachable'> {
     let token: string | null | undefined;
     try {
       token = await getIdToken({ forceRefresh });
@@ -69,14 +70,16 @@ function createCaller({ apiUrl, getIdToken, http }: SkillsSiteClientDeps) {
     }
     if (!token) return 'no_token';
     try {
-      return await http.request({
+      const res = await http.request({
         method,
         url: `${base}${path}`,
         data,
         timeout: TIMEOUT_MS,
         headers: { Authorization: `Bearer ${token}` },
+        maxRedirects: 0,
         validateStatus: () => true,
       });
+      return { res, token };
     } catch {
       return 'unreachable';
     }
@@ -90,12 +93,13 @@ function createCaller({ apiUrl, getIdToken, http }: SkillsSiteClientDeps) {
     body?: unknown,
     takenName?: string,
   ): Promise<SiteSkillResult<z.output<S>>> {
-    let res = await send(method, path, body, false);
-    if (res !== 'no_token' && res !== 'unreachable' && res.status === 401) {
-      res = await send(method, path, body, true);
+    let sentTo = await send(method, path, body, false);
+    if (typeof sentTo !== 'string' && sentTo.res.status === 401) {
+      sentTo = await send(method, path, body, true);
     }
-    if (res === 'no_token') return fail('login_expired');
-    if (res === 'unreachable') return fail('store_unavailable');
+    if (sentTo === 'no_token') return fail('login_expired');
+    if (sentTo === 'unreachable') return fail('store_unavailable');
+    const { res, token } = sentTo;
     if (res.status < 200 || res.status >= 300) {
       if (res.status === 409 && takenName) {
         const mine = await call(siteSkillListSchema, 'GET', '/skills?scope=mine');
@@ -104,7 +108,8 @@ function createCaller({ apiUrl, getIdToken, http }: SkillsSiteClientDeps) {
       const code = statusCode(res.status);
       const parsed = failureBody.safeParse(res.data);
       const message = parsed.success ? parsed.data.message : undefined;
-      return fail(code, code === 'refused' ? message?.slice(0, MESSAGE_MAX) : undefined);
+      const safe = message?.split(token).join('');
+      return fail(code, code === 'refused' ? safe?.slice(0, MESSAGE_MAX) : undefined);
     }
     const parsed = schema.safeParse(res.data);
     return parsed.success ? { ok: true, value: parsed.data } : fail('store_unavailable');
