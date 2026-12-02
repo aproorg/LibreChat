@@ -11,7 +11,7 @@ import type { LCToolRegistry, LCTool, InjectedMessage } from '@librechat/agents'
 import type { BaseMessage } from '@librechat/agents/langchain/messages';
 import type { Types } from 'mongoose';
 import { getSkillToolDefinition, isSkillToolAvailable, registerCodeExecutionTools } from './tools';
-import { getSiteSkillToolDefinitions } from '~/skills/site';
+import { getSiteSkillToolDefinitions, getSiteSkillSaveToolDefinition } from '~/skills/site';
 import { createSkillContentDigest } from './compatibility';
 import { logAxiosError } from '~/utils';
 
@@ -693,7 +693,12 @@ export async function injectSkillCatalog(
     skillAuthoringAvailable = false,
     siteSkillsAvailable = false,
   } = params;
-  const siteSkillTools = siteSkillsAvailable ? getSiteSkillToolDefinitions() : [];
+  const siteSkillTools = siteSkillsAvailable
+    ? [
+        ...getSiteSkillToolDefinitions(),
+        ...(codeEnvAvailable === true ? [getSiteSkillSaveToolDefinition()] : []),
+      ]
+    : [];
   const siteSkillToolNames = siteSkillTools.map((def) => def.name);
   for (const def of siteSkillTools) {
     toolRegistry?.set(def.name, def);

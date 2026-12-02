@@ -2719,3 +2719,40 @@ describe('collectFreshSkillPrimeNames', () => {
     ).toEqual(new Set(['only-manual']));
   });
 });
+
+describe('injectSkillCatalog save tool gate', () => {
+  const run = async (codeEnvAvailable?: boolean) => {
+    const toolRegistry = new Map();
+    const result = await injectSkillCatalog({
+      agent: { id: 'a', instructions: '' } as never,
+      toolDefinitions: undefined,
+      toolRegistry: toolRegistry as never,
+      accessibleSkillIds: [new Types.ObjectId()],
+      contextWindowTokens: 200_000,
+      listSkillsByAccess: jest.fn(async () => ({ skills: [], has_more: false, after: null })),
+      siteSkillsAvailable: true,
+      codeEnvAvailable,
+    });
+    return { result, toolRegistry };
+  };
+
+  it('offers skills_site_save in definitions, registry and tool names when code execution is on', async () => {
+    const { result, toolRegistry } = await run(true);
+    expect(result.toolDefinitions?.map((d) => d.name)).toContain('skills_site_save');
+    expect(toolRegistry.has('skills_site_save')).toBe(true);
+    expect(result.toolNames).toContain('skills_site_save');
+  });
+
+  it.each([[false], [undefined]])(
+    'does not offer skills_site_save when code execution is %s',
+    async (flag) => {
+      const { result, toolRegistry } = await run(flag);
+      expect(result.toolDefinitions?.map((d) => d.name)).toEqual(
+        expect.arrayContaining(['skills_site_search', 'skills_site_read']),
+      );
+      expect(result.toolDefinitions?.map((d) => d.name)).not.toContain('skills_site_save');
+      expect(toolRegistry.has('skills_site_save')).toBe(false);
+      expect(result.toolNames).not.toContain('skills_site_save');
+    },
+  );
+});

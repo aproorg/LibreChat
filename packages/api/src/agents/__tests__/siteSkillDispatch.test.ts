@@ -110,3 +110,79 @@ describe('site skill dispatch through the tool-execute handler', () => {
     expect(request).not.toHaveBeenCalled();
   });
 });
+
+describe('site skill save through the tool-execute handler', () => {
+  const b64 = (t: string) => Buffer.from(t, 'utf8').toString('base64');
+  const SKILL_MD = '---\nname: offers\ndescription: Use for offers\n---\nBody\n';
+  const saveCall = (id: string): ToolCallRequest =>
+    ({
+      id,
+      name: 'skills_site_save',
+      args: { folder: '/mnt/data/offers' },
+      codeSessionContext: { session_id: 'run-session-7', files: [{ id: 'f1', name: 'a' }] },
+    }) as unknown as ToolCallRequest;
+
+  const sandbox = () =>
+    jest.fn(async ({ code }: { code: string }) => ({
+      stdout: code.includes('PATHS =')
+        ? JSON.stringify({ files: [['SKILL.md', b64(SKILL_MD)]] })
+        : JSON.stringify({ files: [['SKILL.md', Buffer.byteLength(SKILL_MD)]] }),
+      stderr: '',
+    }));
+
+  it("posts the folder to /skills/import with the person's own token, inside this run's sandbox session", async () => {
+    const exec = sandbox();
+    const una = person('u1');
+    const request = jest.fn(
+      async (_config: { url: string; headers: { Authorization: string } }) => ({
+        status: 201,
+        data: { ...summary, files: [] },
+      }),
+    );
+    const loadTools: ToolExecuteOptions['loadTools'] = jest.fn(async () => ({
+      loadedTools: [] as never[],
+      configurable: { req: una },
+    }));
+    const handler = createToolExecuteHandler({
+      loadTools,
+      execSandboxCommand: exec,
+      siteSkills: {
+        siteUrl: SITE,
+        getClient: () =>
+          createSkillsSiteClient({
+            apiUrl: API,
+            http: { request } as never,
+            getIdToken: async () => 'id-token-una',
+          }),
+      },
+    });
+    const [result] = await new Promise<ToolExecuteResult[]>((resolve, reject) => {
+      handler.handle('on_tool_execute', {
+        toolCalls: [saveCall('s1')],
+        resolve,
+        reject,
+      } as ToolExecuteBatchRequest);
+    });
+
+    expect(result.status).toBe('success');
+    expect(JSON.parse(result.content as string)).toMatchObject({ ok: true });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls[0][0].url).toBe(`${API}/skills/import`);
+    expect(request.mock.calls[0][0].headers.Authorization).toBe('Bearer id-token-una');
+    expect(exec).toHaveBeenCalled();
+    for (const [params] of exec.mock.calls) {
+      expect(params).toMatchObject({
+        session_id: 'run-session-7',
+        files: [{ id: 'f1', name: 'a' }],
+        req: una,
+      });
+    }
+  });
+
+  it('returns an error result when the sandbox exec is not wired', async () => {
+    const { request, run } = setup(true);
+    const [result] = await run(person('u1'), [saveCall('s2')]);
+    expect(result.status).toBe('error');
+    expect(request).not.toHaveBeenCalled();
+  });
+});

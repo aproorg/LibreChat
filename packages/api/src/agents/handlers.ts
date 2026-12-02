@@ -8,6 +8,7 @@ import {
 } from '@librechat/data-schemas';
 import {
   AGENT_BACKGROUND_COMPLETION_RESULT_MAX_CHARS_DEFAULT,
+  SITE_SKILL_TOOLS,
   hasActivePiiFields,
   hasActivePiiPatterns,
   hasToolCallErrorPrefix,
@@ -133,9 +134,9 @@ import {
   stripIntentLabelsFromToolDefinitions,
   INTENT_ARG,
 } from './intent';
+import { isSiteSkillReadTool, handleSiteSkillToolCall, handleSiteSkillSave } from '~/skills/site';
 import { buildSkillPrimeMessage, isSkillFilePath, SKILL_FILE_PREFIX } from './skills';
 import { resolveCallerCapabilityProjectionSnapshot } from './callerCapabilities';
-import { isSiteSkillReadTool, handleSiteSkillToolCall } from '~/skills/site';
 import { formatEditConflict, parseEditConflict } from '~/code/edits';
 import { BACKGROUND_TOOL_INVOCATION_CONFIG_KEY } from './invocation';
 import { mergeCodeFilesIntoContext } from './codeFilesSession';
@@ -736,6 +737,16 @@ export interface ToolExecuteOptions {
    * so host-side file-authoring tools can operate in the same sandbox
    * session as `bash_tool` / `read_file`.
    */
+  execSandboxCommand?: (params: {
+    code: string;
+    session_id?: string;
+    files?: SandboxFileRef[];
+    /** @see readSandboxFile.runtime_session_hint */
+    runtime_session_hint?: string;
+    codeApiBaseUrl?: string;
+    executionProfile?: CodeExecutionContext['executionProfile'];
+    req?: ServerRequest;
+  }) => Promise<{ stdout: string; stderr: string } | null>;
   writeSandboxFile?: (params: {
     file_path: string;
     content: string;
@@ -2811,6 +2822,35 @@ async function handleSiteSkillCall(
     args: tc.args,
     client,
     siteUrl: options.siteSkills.siteUrl,
+  });
+  return { toolCallId: tc.id, status: 'success', content };
+}
+
+async function handleSiteSkillSaveCall(
+  tc: ToolCallRequest,
+  mergedConfigurable: Record<string, unknown> | undefined,
+  options: ToolExecuteOptions,
+  req: ServerRequest | undefined,
+  sandboxContext?: SandboxSessionContext,
+): Promise<ToolExecuteResult> {
+  const { siteSkills, execSandboxCommand } = options;
+  if (!req || !siteSkills || !execSandboxCommand) {
+    return errorResult(tc, 'The skills site is not configured.');
+  }
+  const ctx = sandboxSessionContext(tc, sandboxContext);
+  const codeParams = codeExecutionRequestParams(getCodeExecutionContext(mergedConfigurable ?? {}));
+  const content = await handleSiteSkillSave({
+    args: tc.args,
+    client: siteSkills.getClient(req),
+    siteUrl: siteSkills.siteUrl,
+    exec: (code) =>
+      execSandboxCommand({
+        code,
+        session_id: ctx?.session_id,
+        files: ctx?.files,
+        ...codeParams,
+        req,
+      }),
   });
   return { toolCallId: tc.id, status: 'success', content };
 }
@@ -7378,6 +7418,7 @@ export function createToolExecuteHandler(options: ToolExecuteOptions): EventHand
                     tc.name === Constants.SKILL_TOOL ||
                     tc.name === Constants.READ_FILE ||
                     isSiteSkillReadTool(tc.name) ||
+                    tc.name === SITE_SKILL_TOOLS.save ||
                     tc.name === SEARCH_WORKSPACE_TOOL_NAME ||
                     tc.name === LIST_WORKSPACE_FILES_TOOL_NAME ||
                     isFileAuthoringCall
@@ -7412,6 +7453,14 @@ export function createToolExecuteHandler(options: ToolExecuteOptions): EventHand
                         );
                       } else if (isSiteSkillReadTool(tc.name)) {
                         handlerResult = await handleSiteSkillCall(tc, tc.name, options, req);
+                      } else if (tc.name === SITE_SKILL_TOOLS.save) {
+                        handlerResult = await handleSiteSkillSaveCall(
+                          tc,
+                          mergedConfigurable,
+                          options,
+                          req,
+                          sandboxContext,
+                        );
                       } else if (tc.name === SEARCH_WORKSPACE_TOOL_NAME) {
                         handlerResult = await handleWorkspaceSearchCall(
                           tc,
