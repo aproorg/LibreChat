@@ -12,6 +12,8 @@ jest.mock('~/hooks', () => ({
         com_ui_site_skill_read_running: `Reading ${params?.[0]}`,
         com_ui_site_skill_read_finished: `Read ${params?.[0]}`,
         com_ui_site_skill_default: 'Skills site',
+        com_ui_site_skill_found: `Found ${params?.count} skills`,
+        com_ui_site_skill_found_capped: `Found ${params?.count}+ skills`,
         com_ui_site_skill_empty: 'No skills found',
         com_ui_site_skill_capped: `Showing first ${params?.[0]}`,
         com_ui_site_skill_open: 'Open on skills site',
@@ -92,7 +94,7 @@ describe('SiteSkillCall', () => {
       'https://skills.example/#/skill/id-2',
       'https://skills.example/#/skill/id-1',
     ]);
-    expect(screen.getByTestId('progress-text')).toHaveTextContent('Searched skills');
+    expect(screen.getByTestId('progress-text')).toHaveTextContent('Found 2 skills');
     expect(screen.queryByText('Showing first 25')).not.toBeInTheDocument();
   });
 
@@ -104,7 +106,8 @@ describe('SiteSkillCall', () => {
   it('shows the empty state for no matches', () => {
     run('skills_site_search', JSON.stringify({ ok: true, skills: [] }));
     // catches: rendering an empty card
-    expect(screen.getByText('No skills found')).toBeInTheDocument();
+    expect(screen.getByTestId('progress-text')).toHaveTextContent('No skills found');
+    expect(screen.getAllByText('No skills found')).toHaveLength(2);
   });
 
   it('does not say capped at 24 results', () => {
@@ -112,6 +115,7 @@ describe('SiteSkillCall', () => {
     run('skills_site_search', JSON.stringify({ ok: true, skills }));
     // catches: a cap notice on every non-empty list, or a threshold below 25
     expect(screen.queryByText('Showing first 25')).not.toBeInTheDocument();
+    expect(screen.getByTestId('progress-text')).toHaveTextContent('Found 24 skills');
   });
 
   it('says capped at exactly 25 results', () => {
@@ -119,6 +123,8 @@ describe('SiteSkillCall', () => {
     run('skills_site_search', JSON.stringify({ ok: true, skills }));
     // catches: > 25 instead of >= 25
     expect(screen.getByText('Showing first 25')).toBeInTheDocument();
+    expect(screen.getAllByTestId('site-skill-name')).toHaveLength(25);
+    expect(screen.getByTestId('progress-text')).toHaveTextContent('Found 25+ skills');
   });
 
   it('shows one skill for a read, labelled with the arg name', () => {
@@ -142,6 +148,12 @@ describe('SiteSkillCall', () => {
     expect(screen.queryByText('No skills found')).not.toBeInTheDocument();
     expect(screen.queryByText('x')).not.toBeInTheDocument();
     expect(screen.queryByText('login_expired')).not.toBeInTheDocument();
+  });
+
+  it('shows the re-login line for a failed read with login_expired', () => {
+    run('skills_site_read', JSON.stringify({ ok: false, code: 'login_expired' }), { name: 'x' });
+    expect(screen.getByTestId('progress-text')).toHaveTextContent('Sign in again');
+    expect(screen.queryByTestId('site-skill-name')).not.toBeInTheDocument();
   });
 
   it('maps not_allowed and not_found to their own lines', () => {

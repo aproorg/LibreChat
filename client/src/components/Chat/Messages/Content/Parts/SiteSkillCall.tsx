@@ -104,16 +104,22 @@ export default function SiteSkillCall({
         0: skillName,
       })
     : localize('com_ui_site_skill_default');
-  const doneText = kind
-    ? localize(`com_ui_site_skill_${kind}_finished` as 'com_ui_site_skill_search_finished', {
-        0: skillName,
-      })
-    : localize('com_ui_site_skill_default');
+  const skills = result && 'skills' in result ? result.skills : [];
+  let searchDoneText = localize('com_ui_site_skill_empty');
+  if (skills.length >= SEARCH_CAP) {
+    searchDoneText = localize('com_ui_site_skill_found_capped', { count: SEARCH_CAP });
+  } else if (skills.length > 0) {
+    searchDoneText = localize('com_ui_site_skill_found', { count: skills.length });
+  }
+  const finishedKey = kind ? `com_ui_site_skill_${kind}_finished` : 'com_ui_site_skill_default';
+  const doneText =
+    kind === 'search' && result
+      ? searchDoneText
+      : localize(finishedKey as 'com_ui_site_skill_read_finished', { 0: skillName });
   const errorText =
     errorCode != null
       ? localize((ERROR_KEYS[errorCode] ?? 'com_ui_site_skill_error_generic') as 'com_ui_cancelled')
       : null;
-  const skills = result && 'skills' in result ? result.skills : [];
 
   return (
     <>
