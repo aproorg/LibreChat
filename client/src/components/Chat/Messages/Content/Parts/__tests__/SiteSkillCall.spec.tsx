@@ -21,6 +21,16 @@ jest.mock('~/hooks', () => ({
         com_ui_site_skill_error_not_allowed: 'Not allowed',
         com_ui_site_skill_error_not_found: 'Skill not found',
         com_ui_site_skill_error_generic: 'Skills site failed',
+        com_ui_site_skill_share_running: `Sharing ${params?.[0]}`,
+        com_ui_site_skill_share_finished: `Shared ${params?.[0]}`,
+        com_ui_site_skill_versions_running: `Listing versions of ${params?.[0]}`,
+        com_ui_site_skill_versions_finished: `Listed versions of ${params?.[0]}`,
+        com_ui_site_skill_restore_running: `Restoring ${params?.[0]}`,
+        com_ui_site_skill_restore_finished: `Restored ${params?.[0]}`,
+        com_ui_site_skill_no_versions: 'No saved versions',
+        com_ui_site_skill_cause_save: 'Saved',
+        com_ui_site_skill_cause_upload: 'Uploaded',
+        com_ui_site_skill_cause_restore: 'Restored by site',
         com_ui_cancelled: 'Cancelled',
         com_ui_site_skill_sharing_private: 'Only me',
         com_ui_site_skill_sharing_groups: 'Groups',
@@ -180,5 +190,67 @@ describe('SiteSkillCall', () => {
     run('skills_site_search', JSON.stringify({ ok: true, skills: [bad] }));
     // catches: rendering an unchecked url from tool output as an href
     expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  });
+
+  it('shows the new sharing level and group names after a share', () => {
+    const shared = {
+      ...skill(1, 'groups'),
+      sharedGroups: [
+        { id: 'g1', name: 'Design' },
+        { id: 'g2', name: 'Ops' },
+      ],
+    };
+    run('skills_site_share', JSON.stringify({ ok: true, skill: shared }), {
+      id: 'id-1',
+      name: 'skill-1',
+    });
+    expect(screen.getByTestId('progress-text')).toHaveTextContent('Shared skill-1');
+    // catches: showing the level without the groups it names
+    expect(screen.getByText('Groups · Design · Ops')).toBeInTheDocument();
+    expect(screen.getAllByRole('link', { name: /Open on skills site/ })).toHaveLength(1);
+  });
+
+  it('lists versions in the API order with cause, author and no skill list', () => {
+    const versions = [
+      { id: 'v2', savedAt: '2026-01-02T03:04:05Z', savedByDisplayName: 'Jón', cause: 'restore' },
+      { id: 'v1', savedAt: 'not a date', savedByDisplayName: 'Anna', cause: 'save' },
+    ];
+    run('skills_site_versions', JSON.stringify({ ok: true, versions }), {
+      id: 'id-1',
+      name: 'skill-1',
+    });
+    expect(screen.getByTestId('progress-text')).toHaveTextContent('Listed versions of skill-1');
+    const rows = screen.getAllByTestId('site-skill-version');
+    // catches: sorting, or an invalid date rendering as "Invalid Date"
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toHaveTextContent('Restored by site');
+    expect(rows[0]).toHaveTextContent('Jón');
+    expect(rows[1]).toHaveTextContent('Saved');
+    expect(rows[1]).toHaveTextContent('Anna');
+    expect(rows[1]).not.toHaveTextContent('Invalid');
+    // catches: falling through to the skills empty state
+    expect(screen.queryByText('No skills found')).not.toBeInTheDocument();
+  });
+
+  it('says there are no saved versions for an empty list', () => {
+    run('skills_site_versions', JSON.stringify({ ok: true, versions: [] }), { name: 'skill-1' });
+    expect(screen.getByText('No saved versions')).toBeInTheDocument();
+    expect(screen.queryByText('No skills found')).not.toBeInTheDocument();
+  });
+
+  it('labels a restore with the skill name and shows the restored skill', () => {
+    run('skills_site_restore', JSON.stringify({ ok: true, skill: skill(3) }), {
+      id: 'id-3',
+      name: 'skill-3',
+      versionId: 'v1',
+    });
+    expect(screen.getByTestId('progress-text')).toHaveTextContent('Restored skill-3');
+    expect(screen.getAllByTestId('site-skill-name')).toHaveLength(1);
+  });
+
+  it('maps a failed restore to the error line, not a card', () => {
+    run('skills_site_restore', JSON.stringify({ ok: false, code: 'not_found' }), { name: 'x' });
+    expect(screen.getByTestId('progress-text')).toHaveTextContent('Skill not found');
+    expect(screen.queryByTestId('site-skill-name')).not.toBeInTheDocument();
   });
 });

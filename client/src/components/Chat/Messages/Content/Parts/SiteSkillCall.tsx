@@ -10,9 +10,12 @@ import { useLocalize } from '~/hooks';
 import { cn } from '~/utils';
 
 const SEARCH_CAP = 25;
-const KINDS: Record<string, 'search' | 'read'> = {
+const KINDS: Record<string, 'search' | 'read' | 'share' | 'versions' | 'restore'> = {
   skills_site_search: 'search',
   skills_site_read: 'read',
+  skills_site_share: 'share',
+  skills_site_versions: 'versions',
+  skills_site_restore: 'restore',
 };
 const ERROR_KEYS: Record<string, string> = {
   login_expired: 'com_ui_site_skill_error_login_expired',
@@ -20,8 +23,9 @@ const ERROR_KEYS: Record<string, string> = {
   not_found: 'com_ui_site_skill_error_not_found',
 };
 
-type CardSkill = { name: string; url?: string; sharingLevel?: string };
-type CardResult = { skills: CardSkill[] } | { errorCode: string };
+type CardSkill = { name: string; url?: string; sharingLevel?: string; groups: string[] };
+type CardVersion = { id: string; savedAt: string; savedBy: string; cause?: string };
+type CardResult = { skills: CardSkill[] } | { versions: CardVersion[] } | { errorCode: string };
 
 function isHttpUrl(value: unknown): value is string {
   return typeof value === 'string' && /^https?:\/\//i.test(value);
@@ -31,7 +35,7 @@ function toCardSkill(raw: unknown): CardSkill | null {
   if (typeof raw !== 'object' || raw === null) {
     return null;
   }
-  const { name, url, sharing } = raw as Record<string, unknown>;
+  const { name, url, sharing, sharedGroups } = raw as Record<string, unknown>;
   if (typeof name !== 'string') {
     return null;
   }
@@ -40,6 +44,25 @@ function toCardSkill(raw: unknown): CardSkill | null {
     name,
     url: isHttpUrl(url) ? url : undefined,
     sharingLevel: typeof level === 'string' ? level : undefined,
+    groups: Array.isArray(sharedGroups)
+      ? sharedGroups.flatMap((g) => (typeof g?.name === 'string' ? [g.name] : []))
+      : [],
+  };
+}
+
+function toCardVersion(raw: unknown): CardVersion | null {
+  if (typeof raw !== 'object' || raw === null) {
+    return null;
+  }
+  const { id, savedAt, savedByDisplayName, cause } = raw as Record<string, unknown>;
+  if (typeof id !== 'string') {
+    return null;
+  }
+  return {
+    id,
+    savedAt: typeof savedAt === 'string' ? savedAt : '',
+    savedBy: typeof savedByDisplayName === 'string' ? savedByDisplayName : '',
+    cause: typeof cause === 'string' ? cause : undefined,
   };
 }
 
@@ -56,12 +79,28 @@ function parseOutput(output: string): CardResult | null {
   if (typeof parsed !== 'object' || parsed === null) {
     return { errorCode: 'unparsed' };
   }
-  const body = parsed as { ok?: unknown; code?: unknown; skills?: unknown; skill?: unknown };
+  const body = parsed as {
+    ok?: unknown;
+    code?: unknown;
+    skills?: unknown;
+    skill?: unknown;
+    versions?: unknown;
+  };
   if (body.ok !== true) {
     return { errorCode: typeof body.code === 'string' ? body.code : 'unparsed' };
   }
+  if (Array.isArray(body.versions)) {
+    return {
+      versions: body.versions.map(toCardVersion).filter((v): v is CardVersion => v !== null),
+    };
+  }
   const raw = Array.isArray(body.skills) ? body.skills : [body.skill];
   return { skills: raw.map(toCardSkill).filter((s): s is CardSkill => s !== null) };
+}
+
+function formatSavedAt(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '' : date.toLocaleString();
 }
 
 export default function SiteSkillCall({
@@ -105,6 +144,7 @@ export default function SiteSkillCall({
       })
     : localize('com_ui_site_skill_default');
   const skills = result && 'skills' in result ? result.skills : [];
+  const versions = result && 'versions' in result ? result.versions : null;
   let searchDoneText = localize('com_ui_site_skill_empty');
   if (skills.length >= SEARCH_CAP) {
     searchDoneText = localize('com_ui_site_skill_found_capped', { count: SEARCH_CAP });
@@ -154,8 +194,27 @@ export default function SiteSkillCall({
                 'overflow-hidden rounded-lg border border-border-light bg-surface-secondary p-4 text-xs text-text-primary',
               )}
             >
-              {skills.length === 0 && <div>{localize('com_ui_site_skill_empty')}</div>}
+              {versions?.length === 0 && <div>{localize('com_ui_site_skill_no_versions')}</div>}
+              {versions == null && skills.length === 0 && (
+                <div>{localize('com_ui_site_skill_empty')}</div>
+              )}
               <ul className="space-y-1.5">
+                {versions?.map((version) => (
+                  <li key={version.id} data-testid="site-skill-version" className="flex gap-2">
+                    {version.cause && (
+                      <span className="font-medium">
+                        {localize(`com_ui_site_skill_cause_${version.cause}` as 'com_ui_cancelled')}
+                      </span>
+                    )}
+                    <span className="text-text-secondary">
+                      {[version.savedBy, formatSavedAt(version.savedAt)]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+              <ul className={cn('space-y-1.5', versions != null && 'hidden')}>
                 {skills.map((skill, i) => (
                   <li key={`${skill.name}-${i}`} className="flex items-center gap-2">
                     <span data-testid="site-skill-name" className="font-medium">
@@ -163,9 +222,12 @@ export default function SiteSkillCall({
                     </span>
                     {skill.sharingLevel && (
                       <span className="text-text-secondary">
-                        {localize(
-                          `com_ui_site_skill_sharing_${skill.sharingLevel}` as 'com_ui_cancelled',
-                        )}
+                        {[
+                          localize(
+                            `com_ui_site_skill_sharing_${skill.sharingLevel}` as 'com_ui_cancelled',
+                          ),
+                          ...skill.groups,
+                        ].join(' · ')}
                       </span>
                     )}
                     {skill.url && (

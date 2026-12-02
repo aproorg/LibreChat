@@ -28,6 +28,12 @@ jest.mock('~/hooks', () => ({
       com_ui_review_create_file_generic: 'Create file',
       com_ui_review_edit_file: `Edit ${values?.[0]}`,
       com_ui_review_edit_file_generic: 'Edit file',
+      com_ui_review_update_skill: `Update ${values?.[0]} with ${values?.[1]}`,
+      com_ui_review_share_skill_private: `Make ${values?.[0]} private`,
+      com_ui_review_share_skill_groups: `Share ${values?.[0]} with ${values?.[1]}`,
+      com_ui_review_share_skill_everyone: `Share ${values?.[0]} with everyone`,
+      com_ui_review_restore_skill: `Restore ${values?.[0]} to ${values?.[1]}`,
+      com_ui_no_arguments: 'No arguments',
       com_ui_proposed_command: 'Proposed command',
       com_ui_proposed_contents: 'Proposed contents',
       com_ui_proposed_replacements: 'Proposed replacements',
@@ -123,5 +129,56 @@ describe('PendingToolApproval', () => {
       'aria-expanded',
       'false',
     );
+  });
+
+  test.each([
+    [
+      'skills_site_update',
+      { id: 's1', name: 'Notes', folder: '/mnt/data/notes' },
+      'Update Notes with /mnt/data/notes',
+    ],
+    [
+      'skills_site_share',
+      { id: 's1', name: 'Notes', sharing: { level: 'groups', groups: ['Design', 'Ops'] } },
+      'Share Notes with Design, Ops',
+    ],
+    [
+      'skills_site_share',
+      { id: 's1', name: 'Notes', sharing: { level: 'everyone' } },
+      'Share Notes with everyone',
+    ],
+    [
+      'skills_site_share',
+      { id: 's1', name: 'Notes', sharing: { level: 'private' } },
+      'Make Notes private',
+    ],
+    ['skills_site_restore', { id: 's1', name: 'Notes', versionId: 'v3' }, 'Restore Notes to v3'],
+  ])('shows %s as one sentence without the argument dump', (name, args, sentence) => {
+    const action: Agents.PendingAction = {
+      ...pendingAction,
+      payload: {
+        type: 'tool_approval',
+        action_requests: [{ name, tool_call_id: 'call-1', arguments: args }],
+        review_configs: [
+          { action_name: name, tool_call_id: 'call-1', allowed_decisions: ['approve', 'reject'] },
+        ],
+      },
+    };
+    const jotaiStore = createStore();
+    jotaiStore.set(pendingApprovalActionFamily('conversation-1'), action);
+    const { container } = render(
+      <RecoilRoot>
+        <JotaiProvider store={jotaiStore}>
+          <ApprovalProvider pendingAction={action}>
+            <PendingToolApprovalPanel conversationId="conversation-1" />
+          </ApprovalProvider>
+        </JotaiProvider>
+      </RecoilRoot>,
+    );
+
+    expect(screen.getByRole('heading', { name: sentence })).toBeInTheDocument();
+    // catches: a skill card that still prints the label and a JSON/body dump under the sentence
+    expect(screen.queryByText('Proposed arguments')).not.toBeInTheDocument();
+    expect(container.querySelector('pre')).toBeNull();
   });
 });
