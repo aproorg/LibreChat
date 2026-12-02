@@ -69,6 +69,13 @@ jest.mock('../Parts/BackgroundTaskCall', () => ({
   ),
 }));
 
+jest.mock('../Parts/SiteSkillCall', () => ({
+  __esModule: true,
+  default: ({ toolName }: { toolName: string }) => (
+    <div data-testid="site-skill-call" data-tool={toolName} />
+  ),
+}));
+
 jest.mock('../Image', () => ({
   __esModule: true,
   default: ({ alignRight }: { alignRight?: boolean }) => (
