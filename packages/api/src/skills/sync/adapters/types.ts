@@ -24,6 +24,8 @@ export type RepoTreeEntry = {
   type: RepoTreeEntryType;
   id: string;
   size?: number;
+  /** Marketplace-site skill id, set by adapters whose source is the skills site feed. */
+  siteSkillId?: string;
 };
 
 /** The commit a single sync run is pinned to. */

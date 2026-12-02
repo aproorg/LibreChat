@@ -4183,6 +4183,8 @@ export type TStartupConfig = {
   ragEnabled?: boolean;
   sharePointFilePickerEnabled?: boolean;
   sharePointBaseUrl?: string;
+  /** Skills site base URL; present only when the deployment configures the skills site. */
+  skillsSiteUrl?: string;
   sharePointPickerGraphScope?: string;
   sharePointPickerSharePointScope?: string;
   openidReuseTokens?: boolean;

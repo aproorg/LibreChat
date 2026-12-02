@@ -54,6 +54,10 @@ const AUTH_USER_DOC_EXPIRY_MARGIN_MS = 100;
 /** Cached auth documents evicted at once when a reset touches every user. */
 const TERMS_RESET_EVICTION_BATCH = 100;
 
+export type SetSkillStateResult =
+  | { ok: true }
+  | { ok: false; error: { code: 'skill_states_full' | 'user_not_found' } };
+
 /** Factory function that takes mongoose instance and returns the methods */
 export function createUserMethods(
   mongoose: typeof import('mongoose'),
@@ -94,6 +98,12 @@ export function createUserMethods(
   awaitAuthUserDocEviction: (userId: string) => Promise<void>;
   consumeBackupCode: (userId: string, codeHash: string) => Promise<boolean>;
   linkRemoteAgentOid: (userId: string, oid: string) => Promise<boolean>;
+  setSkillState: (
+    userId: string,
+    skillId: string,
+    active: boolean,
+    maxEntries: number,
+  ) => Promise<SetSkillStateResult>;
   setOpenidFederatedIdp: (userId: string, value: string | null) => Promise<void>;
   claimSamlIdentity: (
     userId: string,
@@ -523,6 +533,39 @@ export function createUserMethods(
       if ((err as { code?: number }).code === 11000) return false;
       throw err;
     }
+  }
+
+  /**
+   * Sets one `skillStates` key without touching the others, so two skills turned on at once both
+   * stay. A new key is refused (`skill_states_full`) when the map already holds `maxEntries`; a
+   * missing user is `user_not_found`.
+   */
+  async function setSkillState(
+    userId: string,
+    skillId: string,
+    active: boolean,
+    maxEntries: number,
+  ): Promise<SetSkillStateResult> {
+    const User = mongoose.models.User;
+    const key = `skillStates.${skillId}`;
+    const result = await User.updateOne(
+      {
+        _id: userId,
+        $or: [
+          { [key]: { $exists: true } },
+          {
+            $expr: {
+              $lt: [{ $size: { $objectToArray: { $ifNull: ['$skillStates', {}] } } }, maxEntries],
+            },
+          },
+        ],
+      },
+      { $set: { [key]: active } },
+    );
+    await invalidateAuthUserDocCache(userId);
+    if (result.matchedCount > 0) return { ok: true };
+    const exists = await User.exists({ _id: userId });
+    return { ok: false, error: { code: exists ? 'skill_states_full' : 'user_not_found' } };
   }
 
   /** Records (or, with null, clears) the federated IdP of the user's latest browser login. */
@@ -1225,6 +1268,7 @@ export function createUserMethods(
     awaitAuthUserDocEviction,
     consumeBackupCode,
     linkRemoteAgentOid,
+    setSkillState,
     setOpenidFederatedIdp,
     claimSamlIdentity,
     updateTwoFactorEnrollment,

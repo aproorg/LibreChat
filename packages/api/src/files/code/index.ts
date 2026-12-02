@@ -3,6 +3,7 @@ export * from './artifactDelivery';
 export * from './destinations';
 export * from './delete';
 export * from './errors';
+export * from './exec';
 export * from './extract';
 export * from './form';
 export * from './identity';

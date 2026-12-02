@@ -10,6 +10,9 @@ import {
   AGENT_BACKGROUND_COMPLETION_RESULT_MAX_CHARS_DEFAULT,
   CODE_ENVIRONMENT_READ_FILE_DEFAULT_LINES,
   CODE_ENVIRONMENT_READ_FILE_HARD_MAX_LINES,
+  SITE_SKILL_TOOLS,
+  EModelEndpoint,
+  SITE_SKILL_APPROVAL_TOOLS,
   hasActivePiiFields,
   hasActivePiiPatterns,
   hasToolCallErrorPrefix,
@@ -54,6 +57,12 @@ import type {
   PendingBackgroundCompletionControls,
 } from './backgroundCompletion';
 import type { ScheduleMCPExecution } from '~/schedules/authorization/execution';
+import type {
+  SiteSkillClient,
+  SiteSkillCopyDeps,
+  SiteSkillRefresh,
+  SiteSkillReadToolName,
+} from '~/skills/site';
 import type { SkillFileRecord, PrimeSkillFilesResult } from './skillFiles';
 import type { InterruptibleToolBatchRequest } from './steering/tools';
 import type { ToolExecutionIdentity } from '~/telemetry/tools';
@@ -97,6 +106,17 @@ import {
   isContentTraversalLimitError,
   isContentTraversalProtected,
 } from '~/protection';
+import {
+  isSiteSkillReadTool,
+  handleSiteSkillToolCall,
+  activateSiteSkill,
+  refreshSiteSkillCopy,
+  handleSiteSkillSave,
+  handleSiteSkillUpdate,
+  handleSiteSkillShare,
+  handleSiteSkillRestore,
+  handleSiteSkillVersions,
+} from '~/skills/site';
 import {
   CREATE_FILE_TOOL_NAME,
   EDIT_FILE_TOOL_NAME,
@@ -168,6 +188,7 @@ import { HostEditError } from './files/matching';
 import { AuthoredSkillState } from './authored';
 import { cleanCodeToolOutput } from './cleanup';
 import { primeSkillFiles } from './skillFiles';
+import { isHITLEnabled } from './hitl/policy';
 import { instrumentPtcToolMap } from './ptc';
 import { markSandboxReady } from './prewarm';
 import { normalizeEditArgs } from './edits';
@@ -437,7 +458,8 @@ export interface ToolExecuteOptions {
      *  prior cache entry. */
     version: number;
     fileCount: number;
-    source?: 'inline' | 'github' | 'notion' | 'deployment';
+    source?: 'inline' | 'github' | 'notion' | 'site' | 'deployment';
+    sourceMetadata?: Record<string, unknown>;
     /** True for deployment-directory skills that are loaded in memory. */
     deployment?: boolean;
     /**
@@ -475,6 +497,17 @@ export interface ToolExecuteOptions {
     source?: 'inline' | 'github' | 'notion' | 'deployment';
     disableModelInvocation?: boolean;
   } | null>;
+  /** Skills-site access for the signed-in person; `siteSkills` is absent when the site is not configured. */
+  siteSkills?: {
+    siteUrl: string;
+    getClient: (req: ServerRequest) => SiteSkillClient;
+    /** Stores and turns on chat-side copies of site skills; absent means `skills_site_activate` cannot run. */
+    copy?: {
+      deps: Omit<SiteSkillCopyDeps, 'grantOwner'>;
+      grantOwner: (params: { req: ServerRequest; skillId: string }) => Promise<unknown>;
+      canViewSkill: (params: { req: ServerRequest; skillId: string }) => Promise<boolean>;
+    };
+  };
   /** Creates a skill from a tool-authored SKILL.md body. */
   createSkill?: (data: {
     name: string;
@@ -757,6 +790,17 @@ export interface ToolExecuteOptions {
     | { tooLarge: true; reason?: 'size' | 'round_trips'; bytes: number; inlineCeiling?: number }
     | null
   >;
+  /** Runs one command in the code sandbox and returns its output; null when the code API is unset. */
+  execSandboxCommand?: (params: {
+    code: string;
+    session_id?: string;
+    files?: SandboxFileRef[];
+    /** @see readSandboxFile.runtime_session_hint */
+    runtime_session_hint?: string;
+    codeApiBaseUrl?: string;
+    executionProfile?: CodeExecutionContext['executionProfile'];
+    req?: ServerRequest;
+  }) => Promise<{ stdout: string; stderr: string } | null>;
   /**
    * Writes a UTF-8 text file into the code-execution sandbox via the
    * sandbox `/exec` endpoint. Mirrors `readSandboxFile` session forwarding
@@ -2550,6 +2594,148 @@ async function handleWorkspaceSearchCall(
     );
     return errorResult(tc, 'The attached workspace could not be searched.');
   }
+}
+
+async function handleSiteSkillCall(
+  tc: ToolCallRequest,
+  name: SiteSkillReadToolName,
+  options: ToolExecuteOptions,
+  req: ServerRequest | undefined,
+): Promise<ToolExecuteResult> {
+  if (!req || !options.siteSkills) {
+    return errorResult(tc, 'The skills site is not configured.');
+  }
+  const client = options.siteSkills.getClient(req);
+  const content = await handleSiteSkillToolCall({
+    name,
+    args: tc.args,
+    client,
+    siteUrl: options.siteSkills.siteUrl,
+  });
+  return { toolCallId: tc.id, status: 'success', content };
+}
+
+const SITE_SKILL_APPROVAL_NAMES: ReadonlySet<string> = new Set(SITE_SKILL_APPROVAL_TOOLS);
+
+const SITE_SKILL_MANAGE_HANDLERS: Record<string, typeof handleSiteSkillShare> = {
+  [SITE_SKILL_TOOLS.share]: handleSiteSkillShare,
+  [SITE_SKILL_TOOLS.versions]: handleSiteSkillVersions,
+  [SITE_SKILL_TOOLS.restore]: handleSiteSkillRestore,
+};
+
+async function handleSiteSkillActivateCall(
+  tc: ToolCallRequest,
+  options: ToolExecuteOptions,
+  req: ServerRequest | undefined,
+): Promise<ToolExecuteResult> {
+  const siteSkills = options.siteSkills;
+  if (!req?.user?.id || !siteSkills?.copy) {
+    return errorResult(tc, 'The skills site is not configured.');
+  }
+  const { canViewSkill } = siteSkills.copy;
+  const content = await activateSiteSkill({
+    args: tc.args,
+    client: siteSkills.getClient(req),
+    siteUrl: siteSkills.siteUrl,
+    userId: req.user.id,
+    canView: (skillId) => canViewSkill({ req, skillId }),
+    deps: boundCopyDeps(siteSkills.copy, req),
+  });
+  return { toolCallId: tc.id, status: 'success', content };
+}
+
+function boundCopyDeps(
+  copy: NonNullable<NonNullable<ToolExecuteOptions['siteSkills']>['copy']>,
+  req: ServerRequest,
+): SiteSkillCopyDeps {
+  return { ...copy.deps, grantOwner: (skillId) => copy.grantOwner({ req, skillId }) };
+}
+
+/** One site check per skill per run, so repeated read_file calls make one site fetch. */
+const siteRefreshes = new WeakMap<ToolExecuteOptions, Map<string, Promise<SiteSkillRefresh>>>();
+
+const SITE_SKILL_GONE =
+  'This skill is no longer available on the skills site, so it was turned off.';
+
+/**
+ * Looks the skill up again after a site copy was rewritten from a newer site edit; `gone` is set
+ * when the site no longer lets the person read it.
+ */
+async function refreshedSiteSkill<S extends { _id: unknown; source?: string } | null | undefined>(
+  skill: S,
+  lookup: () => Promise<S>,
+  options: ToolExecuteOptions,
+  req: ServerRequest | undefined,
+): Promise<{ skill: S; gone: boolean }> {
+  const siteCopy = options.siteSkills?.copy;
+  if (!skill || skill.source !== 'site' || !siteCopy || !req?.user?.id) {
+    return { skill, gone: false };
+  }
+  let runRefreshes = siteRefreshes.get(options);
+  if (!runRefreshes) siteRefreshes.set(options, (runRefreshes = new Map()));
+  const key = String(skill._id);
+  let outcome = runRefreshes.get(key);
+  if (!outcome) {
+    outcome = refreshSiteSkillCopy({
+      skill: skill as Parameters<typeof refreshSiteSkillCopy>[0]['skill'],
+      client: options.siteSkills!.getClient(req),
+      userId: req.user.id,
+      deps: siteCopy.deps,
+    });
+    runRefreshes.set(key, outcome);
+    outcome.catch(() => runRefreshes.delete(key));
+  }
+  const result = await outcome;
+  return { skill: result === 'rewritten' ? await lookup() : skill, gone: result === 'gone' };
+}
+
+async function handleSiteSkillManageCall(
+  tc: ToolCallRequest,
+  options: ToolExecuteOptions,
+  req: ServerRequest | undefined,
+): Promise<ToolExecuteResult> {
+  if (!req || !options.siteSkills) {
+    return errorResult(tc, 'The skills site is not configured.');
+  }
+  const content = await SITE_SKILL_MANAGE_HANDLERS[tc.name]({
+    args: tc.args,
+    client: options.siteSkills.getClient(req),
+    siteUrl: options.siteSkills.siteUrl,
+  });
+  return { toolCallId: tc.id, status: 'success', content };
+}
+
+async function handleSiteSkillCodeCall(
+  tc: ToolCallRequest,
+  handle: typeof handleSiteSkillSave,
+  mergedConfigurable: Record<string, unknown> | undefined,
+  options: ToolExecuteOptions,
+  req: ServerRequest | undefined,
+  sandboxContext?: SandboxSessionContext,
+): Promise<ToolExecuteResult> {
+  const { siteSkills, execSandboxCommand } = options;
+  if (!req || !siteSkills || !execSandboxCommand) {
+    return errorResult(tc, 'The skills site is not configured.');
+  }
+  if (mergedConfigurable?.codeEnvAvailable !== true) {
+    return errorResult(tc, `${tc.name} requires code execution.`);
+  }
+  const ctx = sandboxSessionContext(tc, sandboxContext);
+  const codeParams = codeExecutionRequestParams(getCodeExecutionContext(mergedConfigurable ?? {}));
+  const content = await handle({
+    args: tc.args,
+    client: siteSkills.getClient(req),
+    siteUrl: siteSkills.siteUrl,
+    exec: (code) =>
+      execSandboxCommand({
+        code,
+        session_id: ctx?.session_id,
+        files: ctx?.files,
+        ...codeParams,
+        req,
+      }),
+  });
+  return { toolCallId: tc.id, status: 'success', content };
 }
 
 async function handleWorkspaceListCall(
@@ -4922,7 +5108,10 @@ async function handleReadFileCall(
   const lookupAccessibleIds = pinnedIdString ? [new Types.ObjectId(pinnedIdString)] : accessibleIds;
   const lookupOptions: { preferUserInvocable?: boolean; preferModelInvocable?: boolean } =
     pinnedIdString ? {} : { preferModelInvocable: true };
-  let skill = await getSkillByName(skillName, lookupAccessibleIds, lookupOptions);
+  const lookup = () => getSkillByName(skillName, lookupAccessibleIds, lookupOptions);
+  const refreshed = await refreshedSiteSkill(await lookup(), lookup, options, req);
+  if (refreshed.gone) return errorResult(tc, SITE_SKILL_GONE);
+  let skill = refreshed.skill;
   if (!skill) {
     skill = await recoverAuthorSkill();
     if (!skill) {
@@ -5270,11 +5459,15 @@ async function handleSkillToolCall(
   const lookupAccessibleIds = authoredIdString
     ? [new Types.ObjectId(authoredIdString)]
     : accessibleIds;
-  const skill = await getSkillByName(
-    args.skillName,
-    lookupAccessibleIds,
-    authoredIdString ? {} : { preferModelInvocable: true },
-  );
+  const lookup = (): ReturnType<typeof getSkillByName> =>
+    getSkillByName(
+      args.skillName as string,
+      lookupAccessibleIds,
+      authoredIdString ? {} : { preferModelInvocable: true },
+    );
+  const refreshed = await refreshedSiteSkill(await lookup(), lookup, options, req);
+  if (refreshed.gone) return errorResult(tc, SITE_SKILL_GONE);
+  const skill = refreshed.skill;
 
   if (!skill) {
     return {
@@ -7384,11 +7577,23 @@ export function createToolExecuteHandler(handlerOptions: ToolExecuteOptions): Ev
                   if (
                     tc.name === Constants.SKILL_TOOL ||
                     tc.name === Constants.READ_FILE ||
+                    isSiteSkillReadTool(tc.name) ||
+                    tc.name === SITE_SKILL_TOOLS.save ||
+                    tc.name === SITE_SKILL_TOOLS.update ||
+                    Object.prototype.hasOwnProperty.call(SITE_SKILL_MANAGE_HANDLERS, tc.name) ||
+                    tc.name === SITE_SKILL_TOOLS.activate ||
                     tc.name === SEARCH_WORKSPACE_TOOL_NAME ||
                     tc.name === LIST_WORKSPACE_FILES_TOOL_NAME ||
                     isFileAuthoringCall
                   ) {
                     const req = mergedConfigurable?.req as ServerRequest | undefined;
+                    /* The forced ask only exists in runs with approval on; without it these must not run. */
+                    if (
+                      SITE_SKILL_APPROVAL_NAMES.has(tc.name) &&
+                      !isHITLEnabled(req?.config?.endpoints?.[EModelEndpoint.agents]?.toolApproval)
+                    ) {
+                      return errorResult(tc, `${tc.name} requires tool approval to be enabled.`);
+                    }
                     const filtered = filteredToolArgumentsResult(tc, req, tc.args);
                     if (filtered != null) {
                       return filtered;
@@ -7418,6 +7623,28 @@ export function createToolExecuteHandler(handlerOptions: ToolExecuteOptions): Ev
                                 sandboxReadSucceeded = true;
                               },
                               runSignal,
+                            );
+                          } else if (isSiteSkillReadTool(tc.name)) {
+                            return handleSiteSkillCall(tc, tc.name, options, req);
+                          } else if (
+                            Object.prototype.hasOwnProperty.call(SITE_SKILL_MANAGE_HANDLERS, tc.name)
+                          ) {
+                            return handleSiteSkillManageCall(tc, options, req);
+                          } else if (tc.name === SITE_SKILL_TOOLS.activate) {
+                            return handleSiteSkillActivateCall(tc, options, req);
+                          } else if (
+                            tc.name === SITE_SKILL_TOOLS.save ||
+                            tc.name === SITE_SKILL_TOOLS.update
+                          ) {
+                            return handleSiteSkillCodeCall(
+                              tc,
+                              tc.name === SITE_SKILL_TOOLS.save
+                                ? handleSiteSkillSave
+                                : handleSiteSkillUpdate,
+                              mergedConfigurable,
+                              options,
+                              req,
+                              sandboxContext,
                             );
                           } else if (tc.name === SEARCH_WORKSPACE_TOOL_NAME) {
                             return handleWorkspaceSearchCall(

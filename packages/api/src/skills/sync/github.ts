@@ -1016,6 +1016,7 @@ async function prepareRemoteSkill(params: {
     alwaysApply: parsed.alwaysApply,
   };
   const identity = makeSyncIdentity(source, discovered);
+  const siteSkillId = discovered.skillMd.siteSkillId;
   const sourceMetadata = {
     provider: identity.provider,
     sourceId: identity.sourceId,
@@ -1023,6 +1024,7 @@ async function prepareRemoteSkill(params: {
     ...(source.type === 's3'
       ? { bucket: identity.bucket, key: identity.key, zipSha: commitSha }
       : { owner: identity.owner, repo: identity.repo, ref: identity.ref }),
+    ...(siteSkillId && { siteSkillId }),
     skillPath: identity.skillPath,
     commitSha,
     skillBlobSha: identity.skillBlobSha,

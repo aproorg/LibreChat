@@ -16,6 +16,7 @@ import {
   Tools,
   Constants,
   ContentTypes,
+  SITE_SKILL_TOOLS,
   ToolCallTypes,
   imageGenTools,
   isOpaqueReasoning,
@@ -51,6 +52,7 @@ import {
 import { getCachedPreview, getPartKeyIndex } from '~/utils';
 import BackgroundTaskCall from './Parts/BackgroundTaskCall';
 import { isError } from './ToolOutput/OutputRenderer';
+import SiteSkillCall from './Parts/SiteSkillCall';
 import { ErrorMessage } from './MessageContent';
 import ElicitationForm from './ElicitationForm';
 import AskUserQuestion from './AskUserQuestion';
@@ -61,6 +63,21 @@ import CodeAnalyze from './CodeAnalyze';
 import WebSearch from './WebSearch';
 import Image from './Image';
 import './toolCallSlots';
+
+const siteSkillToolNames = Object.values(SITE_SKILL_TOOLS);
+
+const renderSiteSkill: ToolRenderer = ({ toolCall, isSubmitting, onToolExpand }) => (
+  <SiteSkillCall
+    toolName={toolCall.name ?? ''}
+    args={toolCall.args}
+    output={toolCall.output ?? ''}
+    initialProgress={toolCall.progress ?? 0.1}
+    isSubmitting={isSubmitting}
+    runStepStatus={toolCall.runStepStatus}
+    runStepDurationMs={toolCall.runStepDurationMs}
+    onExpand={onToolExpand}
+  />
+);
 
 const isFailedImageCall = (
   output: string | null | undefined,
@@ -252,6 +269,7 @@ const tools: Record<string, ToolRenderer> = {
       toolCallId={toolCallId}
     />
   ),
+  ...Object.fromEntries(siteSkillToolNames.map((name) => [name, renderSiteSkill])),
   skill: ({ toolCall, attachments, isSubmitting, hideAttachments, onToolExpand }) => (
     <SkillCall
       args={toolCall.args}
