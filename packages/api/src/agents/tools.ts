@@ -11,6 +11,7 @@ import {
   Tools,
   Constants,
   AgentCapabilities,
+  SITE_SKILL_TOOLS,
   CODE_ENVIRONMENT_READ_FILE_DEFAULT_LINES,
   CODE_ENVIRONMENT_READ_FILE_HARD_MAX_LINES,
   normalizeActionToolName,
@@ -70,6 +71,8 @@ export function isCodeSessionToolName(
     CODE_EXECUTION_TOOLS.has(name) ||
     name === SEARCH_WORKSPACE_TOOL_NAME ||
     name === LIST_WORKSPACE_FILES_TOOL_NAME ||
+    name === SITE_SKILL_TOOLS.save ||
+    name === SITE_SKILL_TOOLS.update ||
     hostFileAuthoringToolNames?.has(name) === true
   );
 }

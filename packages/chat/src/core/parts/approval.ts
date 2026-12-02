@@ -1,3 +1,4 @@
+import { SITE_SKILL_TOOLS, siteSkillArgs } from 'librechat-data-provider';
 import type { Agents } from 'librechat-data-provider';
 
 const MAX_PREVIEW_CHARS = 16 * 1024;
@@ -8,7 +9,15 @@ const MAX_DESCRIPTION_CHARS = 1024;
 const MAX_TOOL_NAME_CHARS = 256;
 
 export interface ApprovalPreview {
-  kind: 'command' | 'create' | 'edit' | 'generic';
+  kind:
+    | 'command'
+    | 'create'
+    | 'edit'
+    | 'skill_update'
+    | 'skill_share'
+    | 'skill_restore'
+    | 'generic';
+  sharingLevel?: 'private' | 'groups' | 'everyone';
   toolName: string;
   description?: string;
   target?: string;
@@ -114,6 +123,7 @@ export function buildApprovalPreview(
   const parsed = parseArguments(request.arguments);
   let kind: ApprovalPreview['kind'] = 'generic';
   let target: string | undefined;
+  let sharingLevel: ApprovalPreview['sharingLevel'];
   let rawBody = stringifyArguments(request.arguments);
 
   if (
@@ -132,6 +142,28 @@ export function buildApprovalPreview(
     kind = 'edit';
     target = stringField(parsed, 'path', 'file_path') || undefined;
     rawBody = stringifyArguments(parsed.edits ?? parsed);
+  } else if (request.name === SITE_SKILL_TOOLS.update) {
+    const update = siteSkillArgs[SITE_SKILL_TOOLS.update].safeParse(parsed);
+    if (update.success) {
+      kind = 'skill_update';
+      target = update.data.name;
+      rawBody = update.data.folder;
+    }
+  } else if (request.name === SITE_SKILL_TOOLS.share) {
+    const share = siteSkillArgs[SITE_SKILL_TOOLS.share].safeParse(parsed);
+    if (share.success) {
+      kind = 'skill_share';
+      target = share.data.name;
+      sharingLevel = share.data.sharing.level;
+      rawBody = share.data.sharing.level === 'groups' ? share.data.sharing.groups.join(', ') : '';
+    }
+  } else if (request.name === SITE_SKILL_TOOLS.restore) {
+    const restore = siteSkillArgs[SITE_SKILL_TOOLS.restore].safeParse(parsed);
+    if (restore.success) {
+      kind = 'skill_restore';
+      target = restore.data.name;
+      rawBody = restore.data.versionId;
+    }
   }
 
   const totalBudget = Math.max(0, maxChars);
@@ -153,6 +185,7 @@ export function buildApprovalPreview(
   const boundedBody = boundPreview(rawBody, remainingBudget);
   return {
     kind,
+    sharingLevel,
     toolName: boundedToolName.label,
     description: boundedDescription?.label,
     target: boundedTarget?.label,

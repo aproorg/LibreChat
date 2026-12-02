@@ -73,8 +73,9 @@ export interface ISkill {
    * - `inline` — authored inside LibreChat.
    * - `github` — mirrored from a configured GitHub skill sync source.
    * - `notion` — reserved for future external sync integrations.
+   * - `site` — read-only copy of a skills-site skill (`sourceMetadata.siteSkillId`).
    */
-  source: 'inline' | 'github' | 'notion';
+  source: 'inline' | 'github' | 'notion' | 'site';
   /**
    * Provenance payload keyed by `source`, including upstream identifiers
    * such as GitHub source id, path, and commit/blob SHAs.

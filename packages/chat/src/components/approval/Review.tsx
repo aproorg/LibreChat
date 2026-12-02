@@ -32,7 +32,12 @@ function usePendingToolApproval(conversationId: string) {
     : null;
 }
 
-const KIND_LABELS: Record<ReturnType<typeof buildApprovalPreview>['kind'], string> = {
+type ApprovalPreviewKind = ReturnType<typeof buildApprovalPreview>['kind'];
+
+const isSkillCard = (kind: ApprovalPreviewKind) =>
+  kind === 'skill_update' || kind === 'skill_share' || kind === 'skill_restore';
+
+const KIND_LABELS: Record<Exclude<ApprovalPreviewKind, 'skill_update' | 'skill_share' | 'skill_restore'>, string> = {
   command: 'com_ui_proposed_command',
   create: 'com_ui_proposed_contents',
   edit: 'com_ui_proposed_replacements',
@@ -53,6 +58,18 @@ function previewTitle(
     return preview.target
       ? localize('com_ui_review_edit_file', { 0: preview.target })
       : localize('com_ui_review_edit_file_generic');
+  }
+  if (preview.kind === 'skill_update') {
+    return localize('com_ui_review_update_skill', { 0: preview.target ?? '', 1: preview.body });
+  }
+  if (preview.kind === 'skill_share') {
+    return localize(`com_ui_review_share_skill_${preview.sharingLevel ?? 'private'}`, {
+      0: preview.target ?? '',
+      1: preview.body,
+    });
+  }
+  if (preview.kind === 'skill_restore') {
+    return localize('com_ui_review_restore_skill', { 0: preview.target ?? '', 1: preview.body });
   }
   return preview.toolName;
 }
@@ -198,11 +215,17 @@ export const PendingToolApprovalPanel: MemoExoticComponent<
                     ? `${index + 1}. ${previewTitle(preview, localize)}`
                     : previewTitle(preview, localize)}
                 </h3>
-                <p className="text-text-secondary text-xs">{localize(KIND_LABELS[preview.kind])}</p>
+                {!isSkillCard(preview.kind) && (
+                  <p className="text-text-secondary text-xs">
+                    {localize(KIND_LABELS[preview.kind as keyof typeof KIND_LABELS])}
+                  </p>
+                )}
               </div>
-              <pre className="border-border-light bg-surface-tertiary text-text-primary max-h-52 overflow-auto rounded-lg border p-3 font-mono text-xs break-words whitespace-pre-wrap">
-                {preview.body || localize('com_ui_no_arguments')}
-              </pre>
+              {!isSkillCard(preview.kind) && (
+                <pre className="border-border-light bg-surface-tertiary text-text-primary max-h-52 overflow-auto rounded-lg border p-3 font-mono text-xs break-words whitespace-pre-wrap">
+                  {preview.body || localize('com_ui_no_arguments')}
+                </pre>
+              )}
               {preview.truncated && (
                 <p className="text-text-secondary mt-1 text-xs">
                   {localize('com_ui_preview_truncated')}

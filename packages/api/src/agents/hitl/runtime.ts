@@ -8,6 +8,7 @@ import type { HookCallback } from '@librechat/agents';
 import type { ResolvedToolApprovalHook, ToolApprovalHookContext } from './hooks';
 import type { MCPToolAlias } from '~/tools/classification';
 import { isHITLEnabled, mapToolApprovalPolicy } from './policy';
+import { createSiteSkillApprovalHook } from './siteSkills';
 import { buildToolApprovalHooks } from './hooks';
 import { EDIT_FILE_TOOL_NAME } from '../tools';
 import { normalizeEditArgs } from '../edits';
@@ -115,6 +116,8 @@ export function buildHITLRunWiring(
           signal,
         ),
       ),
+      // Site skill update/share/restore always ask, whatever the policy allows.
+      createSiteSkillApprovalHook(),
     ],
   });
 

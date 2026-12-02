@@ -810,6 +810,7 @@ const initializeClientWithProvider = async ({
       isInitialAgent: true,
       accessibleSkillIds: primaryScopedSkillIds,
       skillAuthoringAvailable: primarySkillAuthoringAvailable,
+      siteSkillsConfigured: Boolean(getSkillToolDeps().siteSkills),
       codeEnvAvailable,
       fileSearchAvailable,
       resolveLinkedInstructions,
