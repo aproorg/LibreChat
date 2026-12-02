@@ -121,6 +121,25 @@ describe('readSandboxFolder', () => {
     expect(errorCode(r)).toBe('folder_unreadable');
   });
 
+  it('refuses a symlink to a sibling folder that shares the folder name as a prefix', async () => {
+    put('s/SKILL.md', 'ok');
+    put('s-evil/secret.md', 'top secret');
+    symlinkSync(join(root, 's-evil/secret.md'), join(root, 's/leak.md'));
+    const r = await readSandboxFolder({ folder: '/mnt/data/s', exec: run });
+    expect(errorCode(r)).toBe('folder_unreadable');
+    expect(JSON.stringify(r)).not.toContain('secret');
+  });
+
+  it('refuses a folder symlink to a sibling of /mnt/data that shares its prefix', async () => {
+    const evil = `${root}-evil`;
+    mkdirSync(evil);
+    writeFileSync(join(evil, 'SKILL.md'), 'x');
+    symlinkSync(evil, join(root, 'link'));
+    const r = await readSandboxFolder({ folder: '/mnt/data/link', exec: run });
+    rmSync(evil, { recursive: true, force: true });
+    expect(errorCode(r)).toBe('folder_unreadable');
+  });
+
   it('accepts a symlink to a file that stays inside the folder', async () => {
     put('s/real.md', 'in');
     symlinkSync(join(root, 's/real.md'), join(root, 's/alias.md'));

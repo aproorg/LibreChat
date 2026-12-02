@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { posix } from 'path';
+import { isUtf8 } from 'node:buffer';
 import type { SiteSkillFile, SiteSkillResult } from './contracts';
 
 export const SITE_FOLDER_ROOT = '/mnt/data';
@@ -106,13 +107,8 @@ export function parseFolderListing(stdout: string): SiteSkillResult<Array<[strin
 
 function toFile(path: string, b64: string): SiteSkillFile {
   const bytes = Buffer.from(b64, 'base64');
-  if (!bytes.includes(0)) {
-    try {
-      const content = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-      return { path, content, binary: false };
-    } catch {
-      /* not UTF-8: sent as binary */
-    }
+  if (isUtf8(bytes) && !bytes.includes(0)) {
+    return { path, content: bytes.toString('utf8'), binary: false };
   }
   return { path, content: b64, binary: true };
 }
