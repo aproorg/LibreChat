@@ -18,7 +18,7 @@ const marketplaceSchema = z.object({
     .array(
       z.object({
         name: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/),
-        id: z.string().min(1).optional(),
+        skills: z.array(z.string().min(1)).optional(),
         source: z.object({
           source: z.literal('archive'),
           url: z.string().min(1),
@@ -149,8 +149,10 @@ async function loadFeed(
     shas.push(plugin.source.sha256);
     for (const [filePath, content] of await extractSkillFiles(plugin.name, zipBytes, budget)) {
       files.set(filePath, content);
-      if (plugin.id) {
-        siteIds.set(filePath, plugin.id);
+      const folder = filePath.split('/')[2];
+      const siteId = plugin.skills?.find((id) => id.slice(id.indexOf('~') + 1) === folder);
+      if (siteId) {
+        siteIds.set(filePath, siteId);
       }
     }
   }
