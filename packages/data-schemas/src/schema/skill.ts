@@ -184,10 +184,11 @@ const skillSchema: Schema<ISkillDocument> = new Schema(
      * - `inline` — authored directly inside LibreChat.
      * - `github` — mirrored from a configured GitHub skill sync source.
      * - `notion` — reserved for future external sync integrations.
+     * - `site` — read-only copy of a skills-site skill, one per (author, siteSkillId).
      */
     source: {
       type: String,
-      enum: ['inline', 'github', 'notion'],
+      enum: ['inline', 'github', 'notion', 'site'],
       default: 'inline',
     },
     /**

@@ -2455,3 +2455,108 @@ describe('deleteUserSkills', () => {
     expect(agentAfter?.skills_enabled).toBe(false);
   });
 });
+
+describe('site skill copies', () => {
+  const siteFiles = [
+    { path: 'SKILL.md', content: '---\nname: site-demo\n---\n# Site body', binary: false },
+    { path: 'references/guide.md', content: 'guide text', binary: false },
+    { path: 'assets/logo.png', content: 'aGVsbG8=', binary: true },
+  ];
+  const copyInput = (overrides: Record<string, unknown> = {}) => ({
+    authorId: owner._id,
+    siteSkillId: 'site-1',
+    name: 'site-demo',
+    description: 'A skill that lives on the skills site.',
+    files: siteFiles,
+    updatedAt: '2026-12-01T10:00:00.000Z',
+    ...overrides,
+  });
+
+  it('returns null when the person has no copy of that site skill', async () => {
+    // catches: returning an empty object or throwing on absence
+    expect(
+      await methods.findSiteSkillCopy({ authorId: owner._id, siteSkillId: 'site-1' }),
+    ).toBeNull();
+  });
+
+  it('stores a site-sourced copy with the SKILL.md as body and the rest as files', async () => {
+    const { _id } = await methods.upsertSiteSkillCopy(copyInput());
+    const copy = await methods.findSiteSkillCopy({ authorId: owner._id, siteSkillId: 'site-1' });
+    expect(copy!._id.toString()).toBe(_id.toString());
+    expect(copy!.source).toBe('site');
+    expect(copy!.sourceMetadata).toMatchObject({
+      siteSkillId: 'site-1',
+      siteUpdatedAt: '2026-12-01T10:00:00.000Z',
+    });
+    expect(copy!.name).toBe('site-demo');
+    expect(copy!.body).toBe('---\nname: site-demo\n---\n# Site body');
+    // catches: counting SKILL.md as a bundled file, or dropping the other files
+    expect(copy!.fileCount).toBe(2);
+    const files = await methods.listSkillFiles(_id);
+    expect(files.map((f) => f.relativePath)).toEqual(['assets/logo.png', 'references/guide.md']);
+  });
+
+  it('reuses one copy when the same site skill is turned on twice', async () => {
+    // catches: create-always implementations that leave two rows
+    const first = await methods.upsertSiteSkillCopy(copyInput());
+    const second = await methods.upsertSiteSkillCopy(copyInput());
+    expect(second._id.toString()).toBe(first._id.toString());
+    expect(await Skill.countDocuments({ source: 'site' })).toBe(1);
+  });
+
+  it('replaces body, files and updatedAt when refreshed', async () => {
+    // catches: refresh that appends files or keeps the stale updatedAt
+    const { _id } = await methods.upsertSiteSkillCopy(copyInput());
+    await methods.upsertSiteSkillCopy(
+      copyInput({
+        description: 'Edited on the site.',
+        updatedAt: '2026-12-02T08:00:00.000Z',
+        files: [{ path: 'SKILL.md', content: '# New body', binary: false }],
+      }),
+    );
+    const copy = await methods.findSiteSkillCopy({ authorId: owner._id, siteSkillId: 'site-1' });
+    expect(copy!.body).toBe('# New body');
+    expect(copy!.description).toBe('Edited on the site.');
+    expect(copy!.sourceMetadata).toMatchObject({ siteUpdatedAt: '2026-12-02T08:00:00.000Z' });
+    expect(copy!.fileCount).toBe(0);
+    expect(await methods.listSkillFiles(_id)).toEqual([]);
+  });
+
+  it('keeps separate copies per site skill id and per person', async () => {
+    // catches: a find keyed on the id alone, or on the author alone
+    await methods.upsertSiteSkillCopy(copyInput());
+    await methods.upsertSiteSkillCopy(copyInput({ siteSkillId: 'site-2', name: 'site-other' }));
+    await methods.upsertSiteSkillCopy(copyInput({ authorId: other._id }));
+    expect(await Skill.countDocuments({ source: 'site' })).toBe(3);
+    const mine = await methods.findSiteSkillCopy({ authorId: owner._id, siteSkillId: 'site-2' });
+    expect(mine!.name).toBe('site-other');
+    expect(
+      await methods.findSiteSkillCopy({ authorId: other._id, siteSkillId: 'site-2' }),
+    ).toBeNull();
+  });
+
+  it('does not treat a non-site skill that carries the same id as a copy', async () => {
+    // catches: a find that ignores source
+    await Skill.create({
+      name: 'github-skill',
+      description: 'mirrored',
+      author: owner._id,
+      authorName: 'Skill Owner',
+      source: 'github',
+      sourceMetadata: { siteSkillId: 'site-1' },
+    });
+    expect(
+      await methods.findSiteSkillCopy({ authorId: owner._id, siteSkillId: 'site-1' }),
+    ).toBeNull();
+  });
+
+  it('refuses a folder without SKILL.md and stores nothing', async () => {
+    // catches: swallowing the problem and saving an empty-bodied skill
+    await expect(
+      methods.upsertSiteSkillCopy(
+        copyInput({ files: [{ path: 'notes.md', content: 'x', binary: false }] }),
+      ),
+    ).rejects.toThrow('SKILL.md');
+    expect(await Skill.countDocuments({})).toBe(0);
+  });
+});

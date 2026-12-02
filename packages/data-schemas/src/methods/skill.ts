@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import {
   ResourceType,
   SkillsScope,
@@ -23,6 +24,8 @@ import { isValidObjectIdString } from '~/utils/objectId';
 import { stripYamlTrailingComment } from '~/utils/yaml';
 import { escapeRegExp } from '~/utils/string';
 import logger from '~/config/winston';
+
+const SITE_SKILL_AUTHOR_NAME = 'Skills site';
 
 /** ---------- Validation helpers (pure) ---------- */
 
@@ -766,6 +769,18 @@ export type UpsertSkillFileInput = {
   tenantId?: string;
 };
 
+export type SiteSkillCopyFile = { path: string; content: string; binary: boolean };
+
+export type UpsertSiteSkillCopyInput = {
+  authorId: Types.ObjectId | string;
+  siteSkillId: string;
+  name: string;
+  description: string;
+  files: SiteSkillCopyFile[];
+  /** The site's `updatedAt` for this version of the skill. */
+  updatedAt: string;
+};
+
 export type ListSkillsByAccessParams = {
   /** Trusted capability-authorized tenant scope; never accept directly from client input. */
   manageTenantId?: string;
@@ -1083,6 +1098,11 @@ export function createSkillMethods(
     source: 'github' | 'notion';
     sourceId: string;
   }) => Promise<Array<ISkill & { _id: Types.ObjectId }>>;
+  findSiteSkillCopy: (params: {
+    authorId: Types.ObjectId | string;
+    siteSkillId: string;
+  }) => Promise<(ISkill & { _id: Types.ObjectId }) | null>;
+  upsertSiteSkillCopy: (params: UpsertSiteSkillCopyInput) => Promise<{ _id: Types.ObjectId }>;
   listSkillFiles: (
     skillId: Types.ObjectId | string,
   ) => Promise<Array<ISkillFile & { _id: Types.ObjectId }>>;
@@ -1817,6 +1837,71 @@ export function createSkillMethods(
     return rows as unknown as Array<ISkill & { _id: Types.ObjectId }>;
   }
 
+  async function findSiteSkillCopy(params: {
+    authorId: Types.ObjectId | string;
+    siteSkillId: string;
+  }): Promise<(ISkill & { _id: Types.ObjectId }) | null> {
+    const Skill = mongoose.models.Skill as Model<ISkillDocument>;
+    const doc = await Skill.findOne({
+      author: params.authorId,
+      source: 'site',
+      'sourceMetadata.siteSkillId': params.siteSkillId,
+    }).lean();
+    return (doc as unknown as (ISkill & { _id: Types.ObjectId }) | null) ?? null;
+  }
+
+  async function upsertSiteSkillCopy(
+    params: UpsertSiteSkillCopyInput,
+  ): Promise<{ _id: Types.ObjectId }> {
+    const skillMd = params.files.find((file) => file.path === 'SKILL.md');
+    if (!skillMd) {
+      throw new Error('A site skill copy needs a SKILL.md file');
+    }
+    const extras = params.files.filter((file) => file !== skillMd);
+    const Skill = mongoose.models.Skill as Model<ISkillDocument>;
+    const SkillFile = mongoose.models.SkillFile as Model<ISkillFileDocument>;
+    const doc = await Skill.findOneAndUpdate(
+      {
+        author: params.authorId,
+        source: 'site',
+        'sourceMetadata.siteSkillId': params.siteSkillId,
+      },
+      {
+        $set: {
+          name: params.name,
+          description: params.description,
+          body: skillMd.content,
+          authorName: SITE_SKILL_AUTHOR_NAME,
+          fileCount: extras.length,
+          sourceMetadata: { siteSkillId: params.siteSkillId, siteUpdatedAt: params.updatedAt },
+        },
+        $inc: { version: 1 },
+      },
+      { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
+    ).lean();
+    const skillId = (doc as unknown as { _id: Types.ObjectId })._id;
+    await SkillFile.deleteMany({ skillId });
+    if (extras.length > 0) {
+      await SkillFile.insertMany(
+        extras.map((file) => ({
+          skillId,
+          relativePath: file.path,
+          file_id: randomUUID(),
+          filename: file.path.slice(file.path.lastIndexOf('/') + 1),
+          filepath: `site/${params.siteSkillId}/${file.path}`,
+          source: 'site',
+          mimeType: file.binary ? 'application/octet-stream' : 'text/plain',
+          bytes: Buffer.byteLength(file.content),
+          category: inferSkillFileCategory(file.path),
+          author: params.authorId,
+          content: file.content,
+          isBinary: file.binary,
+        })),
+      );
+    }
+    return { _id: skillId };
+  }
+
   /**
    * Atomically bumps `Skill.version` and adjusts `fileCount` by `delta`.
    * `delta` is `+1` when a new file is inserted, `-1` when one is deleted, and
@@ -2023,6 +2108,8 @@ export function createSkillMethods(
     deleteUserSkills,
     findSkillBySourceIdentity,
     listSkillsBySource,
+    findSiteSkillCopy,
+    upsertSiteSkillCopy,
     listSkillFiles,
     upsertSkillFile,
     deleteSkillFile,
