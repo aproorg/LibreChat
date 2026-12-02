@@ -18,6 +18,7 @@ const marketplaceSchema = z.object({
     .array(
       z.object({
         name: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/),
+        id: z.string().min(1).optional(),
         source: z.object({
           source: z.literal('archive'),
           url: z.string().min(1),
@@ -120,7 +121,7 @@ async function extractSkillFiles(
 async function loadFeed(
   read: S3Reader,
   marketplaceKey: string,
-): Promise<{ commit: RepoCommit; files: Map<string, Buffer> }> {
+): Promise<{ commit: RepoCommit; files: Map<string, Buffer>; siteIds: Map<string, string> }> {
   let json: unknown;
   try {
     json = JSON.parse(
@@ -137,6 +138,7 @@ async function loadFeed(
     throw new SkillSyncError('S3_INVALID_MARKETPLACE', 'marketplace.json has an invalid shape');
   }
   const files = new Map<string, Buffer>();
+  const siteIds = new Map<string, string>();
   const shas: string[] = [];
   const budget = { remaining: MAX_FEED_UNCOMPRESSED_BYTES };
   for (const plugin of parsed.data.plugins) {
@@ -147,10 +149,13 @@ async function loadFeed(
     shas.push(plugin.source.sha256);
     for (const [filePath, content] of await extractSkillFiles(plugin.name, zipBytes, budget)) {
       files.set(filePath, content);
+      if (plugin.id) {
+        siteIds.set(filePath, plugin.id);
+      }
     }
   }
   const id = sha256Hex(Buffer.from(shas.sort().join('\n')));
-  return { commit: { id, treeId: id }, files };
+  return { commit: { id, treeId: id }, files, siteIds };
 }
 
 export function createS3PluginAdapter(config: S3PluginAdapterConfig): GitRepoAdapter {
@@ -200,12 +205,14 @@ export function createS3PluginAdapter(config: S3PluginAdapterConfig): GitRepoAda
     params: FetchTreeEntriesParams,
   ): Promise<RepoTreeEntry[]> {
     params.assertNotCancelled();
-    const { files } = await (feed ?? Promise.reject(new Error('resolveCommit was not called')));
+    const { files, siteIds } = await (feed ??
+      Promise.reject(new Error('resolveCommit was not called')));
     return [...files].map(([entryPath, bytes]) => ({
       path: entryPath,
       type: 'blob' as const,
       id: sha256Hex(bytes),
       size: bytes.length,
+      ...(siteIds.has(entryPath) && { siteSkillId: siteIds.get(entryPath) }),
     }));
   }
 

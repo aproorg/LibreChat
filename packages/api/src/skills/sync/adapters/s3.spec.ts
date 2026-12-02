@@ -130,6 +130,40 @@ describe('createS3PluginAdapter', () => {
     await expect(adapter.resolveCommit()).rejects.toMatchObject({ code: 'S3_INVALID_MARKETPLACE' });
   });
 
+  describe('site skill id', () => {
+    async function entriesFor(id: unknown) {
+      const bytes = await makeZip(pluginFiles);
+      const plugin = {
+        name: 'p',
+        source: { source: 'archive', url: 'plugins/p-1.zip', sha256: sha(bytes) },
+      };
+      const s3 = fakeS3({
+        [KEY]: JSON.stringify({ plugins: [id === undefined ? plugin : { ...plugin, id }] }),
+        'catalogue/company/plugins/p-1.zip': bytes,
+      });
+      const adapter = createS3PluginAdapter({ source, s3 });
+      const commit = await adapter.resolveCommit();
+      return adapter.fetchTreeEntries(commit, { pathPrefix: '', assertNotCancelled: noop });
+    }
+
+    it('carries the plugin id on every entry of that plugin', async () => {
+      const entries = await entriesFor('acme~research');
+      expect(entries.map((e) => (e as { siteSkillId?: string }).siteSkillId)).toEqual([
+        'acme~research',
+        'acme~research',
+      ]);
+    });
+
+    it('adds no siteSkillId when the plugin has no id', async () => {
+      const entries = await entriesFor(undefined);
+      expect(entries.every((e) => !('siteSkillId' in e))).toBe(true);
+    });
+
+    it.each(['', 7])('rejects the invalid id %p', async (id) => {
+      await expect(entriesFor(id)).rejects.toMatchObject({ code: 'S3_INVALID_MARKETPLACE' });
+    });
+  });
+
   describe('size bounds', () => {
     afterEach(() => jest.restoreAllMocks());
 
