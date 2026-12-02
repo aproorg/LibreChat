@@ -12,6 +12,7 @@ const {
   readSandboxFile,
   readSandboxImage,
   writeSandboxFile,
+  execSandboxCommand,
 } = require('~/server/services/Files/Code/process');
 const {
   checkAccess,
@@ -385,6 +386,8 @@ const skillToolDeps = {
    */
   readSandboxImage,
   writeSandboxFile,
+  /** Runs a bash command in the code sandbox; `skills_site_save` reads its folder through it. */
+  execSandboxCommand,
   siteSkills: skillsSiteConfig
     ? { siteUrl: skillsSiteConfig.siteUrl, getClient: getSiteSkillClient }
     : undefined,

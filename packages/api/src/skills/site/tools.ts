@@ -7,6 +7,7 @@ import {
 import type { LCTool } from '@librechat/agents';
 import type { SiteSkill, SiteSkillResult, SiteSkillErrorCode } from './contracts';
 import type { createSkillsSiteClient } from './client';
+import { readSandboxFolder } from './folder';
 
 export type SiteSkillClient = ReturnType<typeof createSkillsSiteClient>;
 export type SiteSkillReadToolName = typeof SITE_SKILL_TOOLS.search | typeof SITE_SKILL_TOOLS.read;
@@ -63,6 +64,28 @@ const READ_DEF: LCTool = Object.freeze({
     required: ['id', 'name'],
   }) as LCTool['parameters'],
 }) as LCTool;
+
+const SAVE_DEF: LCTool = Object.freeze({
+  name: SITE_SKILL_TOOLS.save,
+  toolType: 'builtin',
+  description:
+    'Save a skill folder from the code sandbox to the skills site as a new private draft, and return its link. The folder must be under /mnt/data and hold SKILL.md.',
+  parameters: Object.freeze({
+    type: 'object',
+    properties: {
+      folder: {
+        type: 'string',
+        minLength: 1,
+        description: 'The sandbox folder, such as /mnt/data/offers.',
+      },
+    },
+    required: ['folder'],
+  }) as LCTool['parameters'],
+}) as LCTool;
+
+export function getSiteSkillSaveToolDefinition(): LCTool {
+  return SAVE_DEF;
+}
 
 export function getSiteSkillToolDefinitions(): LCTool[] {
   return [SEARCH_DEF, READ_DEF];
@@ -150,4 +173,34 @@ export async function handleSiteSkillToolCall({
       ? await search(client, siteUrl, args)
       : await read(client, siteUrl, args);
   return JSON.stringify(result);
+}
+
+/** Returns null when the code API is not configured. */
+export type SiteSkillSandboxExec = (
+  code: string,
+) => Promise<{ stdout: string; stderr: string } | null>;
+
+/** Reads the sandbox folder and imports it as a private draft; returns the JSON text the model reads. */
+export async function handleSiteSkillSave({
+  args,
+  client,
+  siteUrl,
+  exec,
+}: {
+  args: unknown;
+  client: SiteSkillClient;
+  siteUrl: string;
+  exec: SiteSkillSandboxExec;
+}): Promise<string> {
+  const parsed = siteSkillArgs[SITE_SKILL_TOOLS.save].safeParse(args);
+  if (!parsed.success) return JSON.stringify(failure('bad_request'));
+  // An empty reply fails the folder parse, which is how an unset code API becomes folder_unreadable.
+  const files = await readSandboxFolder({
+    folder: parsed.data.folder,
+    exec: async (code) => (await exec(code)) ?? { stdout: '', stderr: '' },
+  });
+  if (!files.ok) return JSON.stringify(failure(files.error.code));
+  const saved = await client.importSkill(files.value);
+  if (!saved.ok) return JSON.stringify(failure(saved.error.code));
+  return JSON.stringify({ ok: true, skill: listed(siteUrl, saved.value) });
 }

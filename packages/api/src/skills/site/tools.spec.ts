@@ -3,11 +3,14 @@ import { SITE_SKILL_TOOLS, SITE_SKILL_SEARCH_MAX_QUERY } from 'librechat-data-pr
 import type { Agent } from 'librechat-data-provider';
 import {
   readSkillsSiteConfig,
+  handleSiteSkillSave,
   handleSiteSkillToolCall,
   getSiteSkillToolDefinitions,
 } from './tools';
+import { isCodeSessionToolName } from '~/agents/tools';
 import { injectSkillCatalog } from '~/agents/skills';
 import { createSkillsSiteClient } from './client';
+import { SITE_FOLDER_MAX_FILES } from './folder';
 
 const SITE = 'https://skills.example.test/';
 const TOKEN = 'id-token-secret-1';
@@ -272,5 +275,148 @@ describe('injectSkillCatalog with site skills', () => {
     const { result, toolRegistry } = await run(flag);
     expect(names(result.toolDefinitions).some((n) => n.startsWith('skills_site_'))).toBe(false);
     expect(toolRegistry.has('skills_site_read')).toBe(false);
+  });
+});
+
+describe('handleSiteSkillSave', () => {
+  const b64 = (s: string) => Buffer.from(s, 'utf8').toString('base64');
+  const SKILL_MD = '---\nname: fundargerð\ndescription: Þetta er æfing á íslensku\n---\nÞ ð æ\n';
+
+  /** A sandbox holding `files` (path -> text); answers the listing and the read commands. */
+  const sandbox = (files: Record<string, string>) =>
+    jest.fn(async (code: string) => {
+      const entries = Object.entries(files);
+      const stdout = code.includes('PATHS =')
+        ? JSON.stringify({ files: entries.map(([p, t]) => [p, b64(t)]) })
+        : JSON.stringify({ files: entries.map(([p, t]) => [p, Buffer.byteLength(t)]) });
+      return { stdout, stderr: '' };
+    });
+
+  const save = async (
+    args: unknown,
+    responses: Array<{ status: number; data?: unknown }>,
+    exec: (code: string) => Promise<{ stdout: string; stderr: string } | null>,
+  ) => {
+    const { request } = setup(responses);
+    const client = createSkillsSiteClient({
+      apiUrl: 'https://api.example.test',
+      getIdToken: async () => TOKEN,
+      http: { request } as never,
+    });
+    const out = JSON.parse(await handleSiteSkillSave({ args, client, siteUrl: SITE, exec }));
+    return { out, request };
+  };
+
+  it('imports the folder as one POST and answers with the new skill and its link', async () => {
+    const created = skill({ id: 'u1~fundargerð', name: 'fundargerð', files: [] });
+    const exec = sandbox({ 'SKILL.md': SKILL_MD });
+    const { out, request } = await save(
+      { folder: '/mnt/data/fundargerd' },
+      [ok(created, 201)],
+      exec,
+    );
+    expect(request).toHaveBeenCalledTimes(1);
+    const [[sent]] = request.mock.calls as unknown as [
+      [{ method: string; url: string; data: unknown }],
+    ];
+    expect(sent.method).toBe('POST');
+    expect(sent.url).toBe('https://api.example.test/skills/import');
+    // catches decoding the base64 as latin1 / ascii instead of UTF-8
+    expect(sent.data).toEqual({ files: [{ path: 'SKILL.md', content: SKILL_MD, binary: false }] });
+    expect(out).toEqual({
+      ok: true,
+      skill: {
+        id: 'u1~fundargerð',
+        name: 'fundargerð',
+        description: 'Use for offers',
+        ownerDisplayName: 'Una',
+        sharing: { level: 'private' },
+        url: `https://skills.example.test/#/skill/${encodeURIComponent('u1~fundargerð')}`,
+      },
+    });
+  });
+
+  it("says name_taken_own when the 409 is on the person's own skill", async () => {
+    const exec = sandbox({ 'SKILL.md': SKILL_MD });
+    const { out } = await save(
+      { folder: '/mnt/data/f' },
+      [{ status: 409 }, ok([skill({ name: 'fundargerð' })])],
+      exec,
+    );
+    expect(out.ok).toBe(false);
+    expect(out.code).toBe('name_taken_own');
+    expect(out.hint).toEqual(expect.any(String));
+  });
+
+  it("says name_taken_other when the 409 is not on one of the person's skills", async () => {
+    const exec = sandbox({ 'SKILL.md': SKILL_MD });
+    const { out } = await save(
+      { folder: '/mnt/data/f' },
+      [{ status: 409 }, ok([skill({ name: 'annad' })])],
+      exec,
+    );
+    expect(out.code).toBe('name_taken_other');
+  });
+
+  it('answers folder_unreadable and makes no site call when the code API is unset', async () => {
+    const { out, request } = await save({ folder: '/mnt/data/f' }, [], async () => null);
+    expect(out.code).toBe('folder_unreadable');
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it.each([['/mnt/data'], ['/etc/passwd'], ['/mnt/datax/f'], ['/mnt/data/../etc']])(
+    'refuses %s without running anything in the sandbox',
+    async (folder) => {
+      const exec = sandbox({ 'SKILL.md': SKILL_MD });
+      const { out, request } = await save({ folder }, [], exec);
+      expect(out.code).toBe('folder_unreadable');
+      expect(exec).not.toHaveBeenCalled();
+      expect(request).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([[{}], [{ folder: '' }], [{ folder: 5 }], [undefined]])(
+    'answers bad_request for arguments %j',
+    async (args) => {
+      const exec = sandbox({});
+      const { out, request } = await save(args, [], exec);
+      expect(out.code).toBe('bad_request');
+      expect(exec).not.toHaveBeenCalled();
+      expect(request).not.toHaveBeenCalled();
+    },
+  );
+
+  it('answers too_large and sends nothing for one file past the file limit', async () => {
+    const files = Object.fromEntries(
+      Array.from({ length: SITE_FOLDER_MAX_FILES + 1 }, (_, i) => [`f${i}.md`, 'x']),
+    );
+    const { out, request } = await save({ folder: '/mnt/data/f' }, [], sandbox(files));
+    expect(out.code).toBe('too_large');
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('answers login_expired when there is no ID token', async () => {
+    const request = jest.fn();
+    const client = createSkillsSiteClient({
+      apiUrl: 'https://api.example.test',
+      getIdToken: async () => null,
+      http: { request } as never,
+    });
+    const out = JSON.parse(
+      await handleSiteSkillSave({
+        args: { folder: '/mnt/data/f' },
+        client,
+        siteUrl: SITE,
+        exec: sandbox({ 'SKILL.md': SKILL_MD }),
+      }),
+    );
+    expect(out.code).toBe('login_expired');
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('is a code-session tool, and search and read are not', () => {
+    expect(isCodeSessionToolName('skills_site_save')).toBe(true);
+    expect(isCodeSessionToolName('skills_site_search')).toBe(false);
+    expect(isCodeSessionToolName('skills_site_read')).toBe(false);
   });
 });
