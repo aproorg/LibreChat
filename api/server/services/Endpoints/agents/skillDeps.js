@@ -405,8 +405,7 @@ const skillToolDeps = {
             findSiteSkillCopy: db.findSiteSkillCopy,
             upsertSiteSkillCopy: db.upsertSiteSkillCopy,
             findFeedSkillBySiteId: db.findFeedSkillBySiteId,
-            getUserById: db.getUserById,
-            updateUser: db.updateUser,
+            setSkillState: db.setSkillState,
           },
         },
       }

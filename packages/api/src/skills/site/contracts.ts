@@ -10,7 +10,7 @@ export type SiteSkillErrorCode =
   | 'name_taken_own'
   | 'name_taken_other'
   | 'name_taken_chat'
-  | 'name_taken_chat'
+  | 'skill_states_full'
   | 'refused'
   | 'too_large'
   | 'folder_unreadable'

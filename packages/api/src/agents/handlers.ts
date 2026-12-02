@@ -94,6 +94,17 @@ import {
   isContentTraversalProtected,
 } from '~/protection';
 import {
+  isSiteSkillReadTool,
+  handleSiteSkillToolCall,
+  activateSiteSkill,
+  refreshSiteSkillCopy,
+  handleSiteSkillSave,
+  handleSiteSkillUpdate,
+  handleSiteSkillShare,
+  handleSiteSkillRestore,
+  handleSiteSkillVersions,
+} from '~/skills/site';
+import {
   CREATE_FILE_TOOL_NAME,
   EDIT_FILE_TOOL_NAME,
   HOST_FILE_AUTHORING_ARTIFACT_KEY,
@@ -103,16 +114,6 @@ import {
   isCodeSessionToolName,
   isFileResourceToolName,
 } from './tools';
-import {
-  isSiteSkillReadTool,
-  handleSiteSkillToolCall,
-  activateSiteSkill,
-  handleSiteSkillSave,
-  handleSiteSkillUpdate,
-  handleSiteSkillShare,
-  handleSiteSkillRestore,
-  handleSiteSkillVersions,
-} from '~/skills/site';
 import {
   BACKGROUND_TASK_ABORT_GRACE_MS,
   BACKGROUND_TASK_SHUTDOWN_MESSAGE,
@@ -409,7 +410,8 @@ export interface ToolExecuteOptions {
      *  prior cache entry. */
     version: number;
     fileCount: number;
-    source?: 'inline' | 'github' | 'notion' | 'deployment';
+    source?: 'inline' | 'github' | 'notion' | 'site' | 'deployment';
+    sourceMetadata?: Record<string, unknown>;
     /** True for deployment-directory skills that are loaded in memory. */
     deployment?: boolean;
     /**
@@ -5532,11 +5534,23 @@ async function handleSkillToolCall(
   const lookupAccessibleIds = authoredIdString
     ? [new Types.ObjectId(authoredIdString)]
     : accessibleIds;
-  const skill = await getSkillByName(
-    args.skillName,
-    lookupAccessibleIds,
-    authoredIdString ? {} : { preferModelInvocable: true },
-  );
+  const lookup = (): ReturnType<typeof getSkillByName> =>
+    getSkillByName(
+      args.skillName as string,
+      lookupAccessibleIds,
+      authoredIdString ? {} : { preferModelInvocable: true },
+    );
+  let skill = await lookup();
+  const siteCopy = options.siteSkills?.copy;
+  if (skill?.source === 'site' && siteCopy && req?.user?.id) {
+    const rewritten = await refreshSiteSkillCopy({
+      skill,
+      client: options.siteSkills!.getClient(req),
+      userId: req.user.id,
+      deps: siteCopy.deps,
+    });
+    if (rewritten) skill = await lookup();
+  }
 
   if (!skill) {
     return {

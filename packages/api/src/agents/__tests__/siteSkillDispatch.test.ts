@@ -363,7 +363,7 @@ describe('site skill activate through the tool-execute handler', () => {
   const call = {
     id: 't1',
     name: 'skills_site_activate',
-    args: { id: 'u1~offers', name: 'offers' },
+    args: { id: 'u1~offers', name: 'offers', on: true },
   };
 
   // Tool approval and code execution are both off: activate needs neither.
@@ -372,7 +372,7 @@ describe('site skill activate through the tool-execute handler', () => {
     const upsert = jest.fn(async (_p: { authorId: string; siteSkillId: string }) => ({
       _id: 'copy-1',
     }));
-    const updateUser = jest.fn(async (_id: string, _data: unknown) => null);
+    const setSkillState = jest.fn(async () => true);
     const canView = jest.fn(async () => true);
     const handler = createToolExecuteHandler({
       loadTools: jest.fn(async () => ({
@@ -394,8 +394,7 @@ describe('site skill activate through the tool-execute handler', () => {
                 findSiteSkillCopy: async () => null,
                 upsertSiteSkillCopy: upsert,
                 findFeedSkillBySiteId: async () => null,
-                getUserById: async () => ({ skillStates: { other: false } }),
-                updateUser,
+                setSkillState,
               },
             }
           : undefined,
@@ -408,11 +407,11 @@ describe('site skill activate through the tool-execute handler', () => {
         reject,
       } as ToolExecuteBatchRequest);
     });
-    return { result, request, upsert, updateUser };
+    return { result, request, upsert, setSkillState };
   };
 
   it('copies the site skill for the signed-in person and turns it on, with no approval or code env', async () => {
-    const { result, upsert, updateUser } = await run(true);
+    const { result, upsert, setSkillState } = await run(true);
     expect(result.status).toBe('success');
     expect(JSON.parse(result.content as string)).toMatchObject({
       ok: true,
@@ -421,9 +420,7 @@ describe('site skill activate through the tool-execute handler', () => {
     expect(upsert).toHaveBeenCalledWith(
       expect.objectContaining({ authorId: 'u1', siteSkillId: 'u1~offers' }),
     );
-    expect(updateUser).toHaveBeenCalledWith('u1', {
-      skillStates: { other: false, 'copy-1': true },
-    });
+    expect(setSkillState).toHaveBeenCalledWith('u1', 'copy-1', true, 200);
   });
 
   it('returns an error result, without calling the site, when the copy store is not wired', async () => {

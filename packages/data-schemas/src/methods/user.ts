@@ -48,6 +48,12 @@ export function createUserMethods(
   ) => Promise<mongoose.Types.ObjectId | Partial<IUser>>;
   updateUser: (userId: string, updateData: Partial<IUser>) => Promise<IUser | null>;
   linkRemoteAgentOid: (userId: string, oid: string) => Promise<boolean>;
+  setSkillState: (
+    userId: string,
+    skillId: string,
+    active: boolean,
+    maxEntries: number,
+  ) => Promise<boolean>;
   setOpenidFederatedIdp: (userId: string, value: string | null) => Promise<void>;
   claimSamlIdentity: (
     userId: string,
@@ -324,6 +330,36 @@ export function createUserMethods(
       if ((err as { code?: number }).code === 11000) return false;
       throw err;
     }
+  }
+
+  /**
+   * Sets one `skillStates` key without touching the others, so two skills turned on at once both
+   * stay. A new key is refused (false) when the map already holds `maxEntries`.
+   */
+  async function setSkillState(
+    userId: string,
+    skillId: string,
+    active: boolean,
+    maxEntries: number,
+  ): Promise<boolean> {
+    const User = mongoose.models.User;
+    const key = `skillStates.${skillId}`;
+    const result = await User.updateOne(
+      {
+        _id: userId,
+        $or: [
+          { [key]: { $exists: true } },
+          {
+            $expr: {
+              $lt: [{ $size: { $objectToArray: { $ifNull: ['$skillStates', {}] } } }, maxEntries],
+            },
+          },
+        ],
+      },
+      { $set: { [key]: active } },
+    );
+    await invalidateAuthUserDocCache(userId);
+    return result.matchedCount > 0;
   }
 
   /** Records (or, with null, clears) the federated IdP of the user's latest browser login. */
@@ -866,6 +902,7 @@ export function createUserMethods(
     createUser,
     updateUser,
     linkRemoteAgentOid,
+    setSkillState,
     setOpenidFederatedIdp,
     claimSamlIdentity,
     acceptTerms,

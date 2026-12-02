@@ -3,8 +3,8 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 import { createMethods, createModels } from '@librechat/data-schemas';
 import type { AllMethods } from '@librechat/data-schemas';
 import type { SiteSkillCopyDeps } from './copy';
+import { activateSiteSkill, refreshSiteSkillCopy } from './copy';
 import { createSkillsSiteClient } from './client';
-import { activateSiteSkill } from './copy';
 
 const SITE = 'https://skills.example.test/';
 const SKILL_MD = '---\nname: offers\ndescription: Use for offers\n---\nBody\n';
@@ -62,14 +62,13 @@ function setup(read: { status: number; data?: unknown }, canView = true) {
     findSiteSkillCopy: methods.findSiteSkillCopy,
     upsertSiteSkillCopy: methods.upsertSiteSkillCopy,
     findFeedSkillBySiteId: methods.findFeedSkillBySiteId,
-    getUserById: methods.getUserById,
-    // data-schemas' updateUser is what busts the auth user cache; the spy marks the call.
-    updateUser: async (id, data) => {
+    // data-schemas' setSkillState is what busts the auth user cache; the spy marks the call.
+    setSkillState: async (id, skillId, active, max) => {
       authCacheBusts(id);
-      return methods.updateUser(id, data);
+      return methods.setSkillState(id, skillId, active, max);
     },
   };
-  const run = async (args: unknown = { id: 'u1~offers', name: 'offers' }) =>
+  const run = async (args: unknown = { id: 'u1~offers', name: 'offers', on: true }) =>
     JSON.parse(
       await activateSiteSkill({
         args,
@@ -80,7 +79,7 @@ function setup(read: { status: number; data?: unknown }, canView = true) {
         deps,
       }),
     );
-  return { run, request, authCacheBusts };
+  return { run, request, authCacheBusts, deps, client };
 }
 
 const states = async () => {
@@ -167,6 +166,7 @@ describe('activateSiteSkill', () => {
     const result = await setup({ status: 200, data: site() }).run({
       id: 'u1~offers',
       name: 'other',
+      on: true,
     });
     expect(result).toMatchObject({ ok: false, code: 'name_mismatch' });
     expect(await copies()).toHaveLength(0);
@@ -182,7 +182,10 @@ describe('activateSiteSkill', () => {
 
   it('answers bad_request for arguments without a name, without calling the site', async () => {
     const { run, request } = setup({ status: 200, data: site() });
-    expect(await run({ id: 'u1~offers' })).toMatchObject({ ok: false, code: 'bad_request' });
+    expect(await run({ id: 'u1~offers', on: true })).toMatchObject({
+      ok: false,
+      code: 'bad_request',
+    });
     expect(request).not.toHaveBeenCalled();
   });
 
@@ -207,5 +210,102 @@ describe('activateSiteSkill', () => {
     await mongoose.models.User.updateOne({ _id: userId }, { $set: { 'skillStates.abc': false } });
     await setup({ status: 200, data: site() }).run();
     expect(await states()).toMatchObject({ abc: false });
+  });
+
+  // wrong version caught: off that deletes the copy, or that flips the wrong key
+  it('turns a skill off and leaves the copy (FR-12)', async () => {
+    const { run } = setup({ status: 200, data: site() });
+    await run();
+    const result = await run({ id: 'u1~offers', name: 'offers', on: false });
+    const [copy] = await copies();
+    expect(result).toMatchObject({ ok: true, skill: { id: 'u1~offers', active: false } });
+    expect(await states()).toEqual({ [String(copy._id)]: false });
+    expect(await copies()).toHaveLength(1);
+  });
+
+  // wrong version caught: off that makes a copy just to turn it off
+  it('answers ok and makes no copy when turning off a skill that was never turned on', async () => {
+    const { run, request } = setup({ status: 200, data: site() });
+    const result = await run({ id: 'u1~offers', name: 'offers', on: false });
+    expect(result).toMatchObject({ ok: true, skill: { active: false } });
+    expect(await copies()).toHaveLength(0);
+    expect(await states()).toEqual({});
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('rejects arguments without on', async () => {
+    const { run } = setup({ status: 200, data: site() });
+    expect(await run({ id: 'u1~offers', name: 'offers' })).toMatchObject({ code: 'bad_request' });
+  });
+
+  // wrong version caught: read-modify-write of the whole map losing a concurrent key
+  it('keeps both keys when two different skills are turned on at once', async () => {
+    const other = site({ id: 'u1~other', name: 'other' });
+    const a = setup({ status: 200, data: site() });
+    const b = setup({ status: 200, data: other });
+    await Promise.all([a.run(), b.run({ id: 'u1~other', name: 'other', on: true })]);
+    expect(Object.keys(await states())).toHaveLength(2);
+  });
+
+  // wrong version caught: cap ignored on the single-key path
+  it('answers skill_states_full instead of growing past the cap', async () => {
+    const full = Object.fromEntries(
+      Array.from({ length: 200 }, (_, i) => [`k${i}`, true] as const),
+    );
+    await mongoose.models.User.updateOne({ _id: userId }, { $set: { skillStates: full } });
+    const result = await setup({ status: 200, data: site() }).run();
+    expect(result).toMatchObject({ ok: false, code: 'skill_states_full' });
+    expect(Object.keys(await states())).toHaveLength(200);
+  });
+});
+
+describe('refreshSiteSkillCopy', () => {
+  const load = async () =>
+    (await mongoose.models.Skill.findOne({ source: 'site' }).lean()) as never as {
+      _id: Types.ObjectId;
+      source: string;
+      body: string;
+      sourceMetadata: Record<string, unknown>;
+    };
+  const stored = async () => {
+    await setup({ status: 200, data: site() }).run();
+    return load();
+  };
+  const refresh = (
+    read: { status: number; data?: unknown },
+    skill: Parameters<typeof refreshSiteSkillCopy>[0]['skill'],
+  ) => {
+    const { client, deps } = setup(read);
+    return refreshSiteSkillCopy({ skill, client, userId: userId.toString(), deps });
+  };
+  const newer = site({
+    updatedAt: '2026-12-02T00:00:00Z',
+    files: [{ path: 'SKILL.md', content: '---\nname: offers\n---\nNew body\n', binary: false }],
+  });
+
+  // wrong version caught: use-time refresh that never rewrites
+  it('rewrites the copy when the site moved on (FR-15)', async () => {
+    const skill = await stored();
+    expect(await refresh({ status: 200, data: newer }, skill)).toBe(true);
+    expect((await load()).body).toContain('New body');
+  });
+
+  it('leaves the copy alone when the site timestamp is unchanged', async () => {
+    const skill = await stored();
+    expect(await refresh({ status: 200, data: site() }, skill)).toBe(false);
+    expect((await load()).body).toContain('Body');
+  });
+
+  // wrong version caught: a site outage failing the run
+  it('falls back to the stored copy when the site errors', async () => {
+    const skill = await stored();
+    expect(await refresh({ status: 503 }, skill)).toBe(false);
+    expect((await load()).body).toContain('Body');
+  });
+
+  it('never refreshes a feed-mirrored skill', async () => {
+    const skill = { ...(await stored()), source: 'github' };
+    expect(await refresh({ status: 200, data: newer }, skill)).toBe(false);
+    expect((await load()).body).toContain('Body');
   });
 });

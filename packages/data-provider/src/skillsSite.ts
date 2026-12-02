@@ -37,7 +37,7 @@ const folder = z.string().min(1);
 export const siteSkillArgs = {
   [SITE_SKILL_TOOLS.search]: z.object({ q: z.string().min(1).max(SITE_SKILL_SEARCH_MAX_QUERY) }),
   [SITE_SKILL_TOOLS.read]: z.object(existingSkill),
-  [SITE_SKILL_TOOLS.activate]: z.object(existingSkill),
+  [SITE_SKILL_TOOLS.activate]: z.object({ ...existingSkill, on: z.boolean() }),
   [SITE_SKILL_TOOLS.save]: z.object({ folder }),
   [SITE_SKILL_TOOLS.update]: z.object({ ...existingSkill, folder }),
   [SITE_SKILL_TOOLS.share]: z.object({

@@ -69,14 +69,15 @@ const ACTIVATE_DEF: LCTool = Object.freeze({
   name: SITE_SKILL_TOOLS.activate,
   toolType: 'builtin',
   description:
-    "Turn one skill from the skills site on, so it is in the person's skill list in every new chat. Pass the id and name exactly as a search returned them.",
+    "Turn one skill from the skills site on or off in the person's skill list, for every new chat. Pass the id and name exactly as a search returned them, and on true to turn it on or false to turn it off.",
   parameters: Object.freeze({
     type: 'object',
     properties: {
       id: { type: 'string', minLength: 1, description: 'The skill id from a search result.' },
       name: { type: 'string', minLength: 1, description: 'The skill name from the same result.' },
+      on: { type: 'boolean', description: 'true turns the skill on, false turns it off.' },
     },
-    required: ['id', 'name'],
+    required: ['id', 'name', 'on'],
   }) as LCTool['parameters'],
 }) as LCTool;
 
@@ -142,6 +143,8 @@ export const HINTS: Record<SiteSkillErrorCode, string> = {
   name_taken_other: 'Another person already has a skill with this name.',
   name_taken_chat:
     'The person already has a chat skill with this name. Rename or delete that skill, then turn this one on again.',
+  skill_states_full:
+    'The person has too many skills turned on or off. Ask them to clear some in their skill list.',
   refused: 'The skills site refused the files.',
   too_large: 'The skill is too large for the skills site.',
   folder_unreadable: 'The folder could not be read.',

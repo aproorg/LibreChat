@@ -30,10 +30,16 @@ describe('siteSkillArgs boundaries', () => {
     expect(ok(T.share, share(g(51)))).toBe(false);
   });
 
-  it.each([T.read, T.activate, T.versions])('%s requires id and name', (tool) => {
+  it.each([T.read, T.versions])('%s requires id and name', (tool) => {
     expect(ok(tool, { id: 'i', name: 'n' })).toBe(true);
     expect(ok(tool, { id: 'i' })).toBe(false);
     expect(ok(tool, { name: 'n' })).toBe(false);
+  });
+
+  it('activate requires id, name and a boolean on', () => {
+    expect(ok(T.activate, { id: 'i', name: 'n', on: false })).toBe(true);
+    expect(ok(T.activate, { id: 'i', name: 'n' })).toBe(false);
+    expect(ok(T.activate, { id: 'i', name: 'n', on: 'yes' })).toBe(false);
   });
 
   it('update requires folder', () => {
