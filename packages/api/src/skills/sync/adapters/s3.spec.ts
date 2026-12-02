@@ -148,10 +148,7 @@ describe('createS3PluginAdapter', () => {
 
     it('carries the plugin id on every entry of that plugin', async () => {
       const entries = await entriesFor('acme~research');
-      expect(entries.map((e) => (e as { siteSkillId?: string }).siteSkillId)).toEqual([
-        'acme~research',
-        'acme~research',
-      ]);
+      expect(entries.map((e) => e.siteSkillId)).toEqual(['acme~research', 'acme~research']);
     });
 
     it('adds no siteSkillId when the plugin has no id', async () => {

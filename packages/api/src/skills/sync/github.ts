@@ -834,7 +834,7 @@ async function prepareRemoteSkill(params: {
     );
   }
   const upstreamId = makeUpstreamId(source, discovered.rootPath);
-  const siteSkillId = (discovered.skillMd as RepoTreeEntry & { siteSkillId?: string }).siteSkillId;
+  const siteSkillId = discovered.skillMd.siteSkillId;
   const fallbackName = toSkillName(path.posix.basename(discovered.rootPath) || source.id);
   const sourceMetadata = {
     provider: PROVIDER,
