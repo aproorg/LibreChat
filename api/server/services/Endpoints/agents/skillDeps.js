@@ -24,7 +24,7 @@ const {
   createAxiosInstance,
   createSkillFileSaver,
   readSkillsSiteConfig,
-  createSkillsSiteClient,
+  createSiteSkillDeps,
   createSkillManagementFileSaver,
   isDeploymentSkillFileSource,
   getDeploymentSkillDownloadStream,
@@ -327,24 +327,6 @@ function enrichLoadedToolsWithAgentContext({ result, req, ctx = {}, fallback = {
   });
 }
 
-const skillsSiteConfig = readSkillsSiteConfig(process.env);
-const skillsSiteHttp = skillsSiteConfig ? createAxiosInstance() : null;
-
-/** Acts as the signed-in person: every call carries their own ID token. */
-function getSiteSkillClient(req) {
-  const tokens = createOpenIDSessionTokenProvider({
-    req,
-    res: req.res,
-    user: req.user,
-    tokenPreference: 'id_token',
-  });
-  return createSkillsSiteClient({
-    apiUrl: skillsSiteConfig.apiUrl,
-    http: skillsSiteHttp,
-    getIdToken: async ({ forceRefresh }) => (await tokens({ forceRefresh }))?.id_token,
-  });
-}
-
 /** Skill-related properties for ToolExecuteOptions (stable references, allocated once). */
 const skillToolDeps = {
   getSkillByName: deploymentSkillMethods.getSkillByName,
@@ -388,30 +370,20 @@ const skillToolDeps = {
   writeSandboxFile,
   /** Runs a bash command in the code sandbox; `skills_site_save` reads its folder through it. */
   execSandboxCommand,
-  siteSkills: skillsSiteConfig
-    ? {
-        siteUrl: skillsSiteConfig.siteUrl,
-        getClient: getSiteSkillClient,
-        copy: {
-          grantOwner: grantSkillOwner,
-          canViewSkill: ({ req, skillId }) =>
-            checkPermission({
-              userId: req.user.id,
-              role: req.user.role,
-              resourceType: ResourceType.SKILL,
-              resourceId: skillId,
-              requiredPermission: PermissionBits.VIEW,
-            }),
-          deps: {
-            findSiteSkillCopy: db.findSiteSkillCopy,
-            upsertSiteSkillCopy: db.upsertSiteSkillCopy,
-            findFeedSkillBySiteId: db.findFeedSkillBySiteId,
-            setSkillState: db.setSkillState,
-            deleteSkill: db.deleteSkill,
-          },
-        },
-      }
-    : undefined,
+  siteSkills: createSiteSkillDeps({
+    config: readSkillsSiteConfig(process.env),
+    db: {
+      findSiteSkillCopy: db.findSiteSkillCopy,
+      upsertSiteSkillCopy: db.upsertSiteSkillCopy,
+      findFeedSkillBySiteId: db.findFeedSkillBySiteId,
+      setSkillState: db.setSkillState,
+      deleteSkill: db.deleteSkill,
+    },
+    checkPermission,
+    grantSkillOwner,
+    createTokenProvider: createOpenIDSessionTokenProvider,
+    createHttp: createAxiosInstance,
+  }),
 };
 
 function getSkillToolDeps() {

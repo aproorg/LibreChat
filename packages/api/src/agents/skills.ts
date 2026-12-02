@@ -23,7 +23,7 @@ import { getSkillToolDefinition, isSkillToolAvailable, registerCodeExecutionTool
 import { createSkillContentDigest } from './compatibility';
 import { logAxiosError } from '~/utils';
 
-export { createSkillsSiteClient, readSkillsSiteConfig } from '~/skills/site';
+export { createSkillsSiteClient, createSiteSkillDeps, readSkillsSiteConfig } from '~/skills/site';
 
 /**
  * Load a single skill by name, constrained to an ACL-accessible ID set.

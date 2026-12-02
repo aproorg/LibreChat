@@ -24,7 +24,12 @@ const mockWriteWorkspaceFile = jest.fn();
 const mockPreviewWorkspaceEdit = jest.fn();
 const mockEditWorkspaceFile = jest.fn();
 const mockReadSkillsSiteConfig = jest.fn();
-const mockCreateSkillsSiteClient = jest.fn((deps) => ({ siteClientDeps: deps }));
+const SITE_SKILLS = { siteUrl: 'https://skills.example.test' };
+let mockSiteDepsParams;
+const mockCreateSiteSkillDeps = jest.fn((params) => {
+  mockSiteDepsParams = params;
+  return SITE_SKILLS;
+});
 const mockCreateAxiosInstance = jest.fn(() => ({ request: jest.fn() }));
 const mockCreateOpenIDSessionTokenProvider = jest.fn();
 const SITE_CONFIG = { apiUrl: 'https://api.example.test', siteUrl: 'https://skills.example.test' };
@@ -56,8 +61,8 @@ jest.mock('@librechat/api', () => ({
   createSkillFileSaver: (...args) => mockCreateSkillFileSaver(...args),
   createSkillManagementFileSaver: (...args) => mockCreateSkillManagementFileSaver(...args),
   readSkillsSiteConfig: (...args) => mockReadSkillsSiteConfig(...args),
-  createSkillsSiteClient: (...args) => mockCreateSkillsSiteClient(...args),
-  createAxiosInstance: (...args) => mockCreateAxiosInstance(...args),
+  createSiteSkillDeps: (...args) => mockCreateSiteSkillDeps(...args),
+  createAxiosInstance: mockCreateAxiosInstance,
   enrichWithSkillConfigurable: jest.fn(),
   getDeploymentSkillDownloadStream: jest.fn(),
   getStorageMetadata: (...args) => mockGetStorageMetadata(...args),
@@ -89,12 +94,17 @@ jest.mock('~/server/utils/getFileStrategy', () => ({
 const mockDb = {
   getSkillFileByPath: jest.fn(),
   upsertSkillFile: jest.fn(),
+  findSiteSkillCopy: jest.fn(),
+  upsertSiteSkillCopy: jest.fn(),
+  findFeedSkillBySiteId: jest.fn(),
+  setSkillState: jest.fn(),
+  deleteSkill: jest.fn(),
 };
 
 jest.mock('~/models', () => mockDb);
 
 jest.mock('~/server/services/OpenIDSessionRefresh', () => ({
-  createOpenIDSessionTokenProvider: (...args) => mockCreateOpenIDSessionTokenProvider(...args),
+  createOpenIDSessionTokenProvider: mockCreateOpenIDSessionTokenProvider,
 }));
 
 mockReadSkillsSiteConfig.mockReturnValue(SITE_CONFIG);
@@ -197,37 +207,28 @@ describe('skillDeps saveSkillFileContent', () => {
   });
 });
 
-describe('skillDeps site skills', () => {
-  beforeEach(() => {
-    jest.clearAllMocks();
-  });
-
-  it('acts as the signed-in person: the client reads their id token from their own request', async () => {
-    const tokens = jest.fn().mockResolvedValue({ id_token: 'id-token-una', access_token: 'at' });
-    mockCreateOpenIDSessionTokenProvider.mockReturnValue(tokens);
-    const res = {};
-    const req = { user: { id: 'u1' }, res };
-
-    const { siteSkills } = getSkillToolDeps();
-    const client = siteSkills.getClient(req);
-
-    expect(siteSkills.siteUrl).toBe(SITE_CONFIG.siteUrl);
-    expect(mockCreateOpenIDSessionTokenProvider).toHaveBeenCalledWith({
-      req,
-      res,
-      user: req.user,
-      tokenPreference: 'id_token',
+describe('skillDeps site skills wiring', () => {
+  it('hands the site config, its own db and permission functions, and the token provider to the module', () => {
+    const params = mockSiteDepsParams;
+    const db = mockDb;
+    expect(params.config).toBe(SITE_CONFIG);
+    expect(params.db).toEqual({
+      findSiteSkillCopy: db.findSiteSkillCopy,
+      upsertSiteSkillCopy: db.upsertSiteSkillCopy,
+      findFeedSkillBySiteId: db.findFeedSkillBySiteId,
+      setSkillState: db.setSkillState,
+      deleteSkill: db.deleteSkill,
     });
-    expect(client.siteClientDeps.apiUrl).toBe(SITE_CONFIG.apiUrl);
-    await expect(client.siteClientDeps.getIdToken({ forceRefresh: true })).resolves.toBe(
-      'id-token-una',
+    expect(params.checkPermission).toBe(
+      require('~/server/services/PermissionService').checkPermission,
     );
-    expect(tokens).toHaveBeenCalledWith({ forceRefresh: true });
+    expect(params.createTokenProvider).toBe(mockCreateOpenIDSessionTokenProvider);
+    expect(params.createHttp).toBe(mockCreateAxiosInstance);
+    expect(getSkillToolDeps().siteSkills).toBe(SITE_SKILLS);
   });
 
-  it('grants the copy owner through the same call shape as a chat-made skill', async () => {
-    const { copy } = getSkillToolDeps().siteSkills;
-    await copy.grantOwner({ req: { user: { id: 'u1' } }, skillId: 'skill-1' });
+  it('grants the owner through the same call shape as a chat-made skill', async () => {
+    await mockSiteDepsParams.grantSkillOwner({ req: { user: { id: 'u1' } }, skillId: 'skill-1' });
 
     expect(require('~/server/services/PermissionService').grantPermission).toHaveBeenCalledWith({
       principalType: 'USER',
@@ -237,26 +238,5 @@ describe('skillDeps site skills', () => {
       accessRoleId: 'SKILL_OWNER',
       grantedBy: 'u1',
     });
-  });
-
-  it('has no id token when the session cannot supply one', async () => {
-    mockCreateOpenIDSessionTokenProvider.mockReturnValue(jest.fn().mockResolvedValue(null));
-
-    const client = getSkillToolDeps().siteSkills.getClient({ user: { id: 'u1' }, res: {} });
-
-    await expect(
-      client.siteClientDeps.getIdToken({ forceRefresh: false }),
-    ).resolves.toBeUndefined();
-  });
-
-  it('offers no site skills when the skills site is not configured', () => {
-    mockReadSkillsSiteConfig.mockReturnValueOnce(null);
-    let deps;
-    jest.isolateModules(() => {
-      deps = require('./skillDeps').getSkillToolDeps();
-    });
-
-    expect(deps.siteSkills).toBeUndefined();
-    expect(mockCreateAxiosInstance).not.toHaveBeenCalled();
   });
 });
