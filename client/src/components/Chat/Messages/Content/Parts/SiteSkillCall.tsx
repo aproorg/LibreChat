@@ -149,7 +149,10 @@ export default function SiteSkillCall({
   if (skills.length >= SEARCH_CAP) {
     searchDoneText = localize('com_ui_site_skill_found_capped', { count: SEARCH_CAP });
   } else if (skills.length > 0) {
-    searchDoneText = localize('com_ui_site_skill_found', { count: skills.length });
+    searchDoneText = localize(
+      skills.length === 1 ? 'com_ui_site_skill_found_one' : 'com_ui_site_skill_found',
+      { count: skills.length },
+    );
   }
   const finishedKey = kind ? `com_ui_site_skill_${kind}_finished` : 'com_ui_site_skill_default';
   const doneText =
