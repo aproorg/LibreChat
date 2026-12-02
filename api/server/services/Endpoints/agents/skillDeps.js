@@ -12,6 +12,7 @@ const {
   readSandboxFile,
   readSandboxImage,
   writeSandboxFile,
+  execSandboxCommand,
 } = require('~/server/services/Files/Code/process');
 const {
   checkAccess,
@@ -20,7 +21,10 @@ const {
   enrichWithSkillConfigurable,
   mergeDeploymentSkillIds,
   createDeploymentSkillMethods,
+  createAxiosInstance,
   createSkillFileSaver,
+  readSkillsSiteConfig,
+  createSiteSkillDeps,
   createSkillManagementFileSaver,
   isDeploymentSkillFileSource,
   getDeploymentSkillDownloadStream,
@@ -38,6 +42,7 @@ const {
 } = require('librechat-data-provider');
 const { checkPermission, grantPermission } = require('~/server/services/PermissionService');
 const { getFileStrategy } = require('~/server/utils/getFileStrategy');
+const { createOpenIDSessionTokenProvider } = require('~/server/services/OpenIDSessionRefresh');
 const db = require('~/models');
 
 const deploymentSkillMethods = createDeploymentSkillMethods({
@@ -363,6 +368,22 @@ const skillToolDeps = {
    */
   readSandboxImage,
   writeSandboxFile,
+  /** Runs a bash command in the code sandbox; `skills_site_save` reads its folder through it. */
+  execSandboxCommand,
+  siteSkills: createSiteSkillDeps({
+    config: readSkillsSiteConfig(process.env),
+    db: {
+      findSiteSkillCopy: db.findSiteSkillCopy,
+      upsertSiteSkillCopy: db.upsertSiteSkillCopy,
+      findFeedSkillBySiteId: db.findFeedSkillBySiteId,
+      setSkillState: db.setSkillState,
+      deleteSkill: db.deleteSkill,
+    },
+    checkPermission,
+    grantSkillOwner,
+    createTokenProvider: createOpenIDSessionTokenProvider,
+    createHttp: createAxiosInstance,
+  }),
 };
 
 function getSkillToolDeps() {

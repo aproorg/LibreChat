@@ -325,6 +325,11 @@ function SkillListItem({
 
         <span className="flex min-w-0 flex-1 items-center gap-1.5">
           <span className="truncate">{skill.name}</span>
+          {skill.source === 'site' && (
+            <span className="shrink-0 rounded-md border border-border-light px-1 text-xs text-text-secondary">
+              {localize('com_ui_skill_site_badge')}
+            </span>
+          )}
           {skill.alwaysApply === true && (
             <Pin
               className="size-3 shrink-0 text-status-info"

@@ -130,6 +130,91 @@ describe('createS3PluginAdapter', () => {
     await expect(adapter.resolveCommit()).rejects.toMatchObject({ code: 'S3_INVALID_MARKETPLACE' });
   });
 
+  describe('site skill id', () => {
+    const twoSkills = {
+      'skills/research/SKILL.md': '---\nname: research\ndescription: d\n---\nBody',
+      'skills/review/SKILL.md': '---\nname: review\ndescription: d\n---\nBody',
+      'skills/review/notes.md': 'n',
+    };
+
+    async function entriesFor(skills: unknown, files: Record<string, string> = twoSkills) {
+      const bytes = await makeZip(files);
+      const plugin = {
+        name: 'p',
+        source: { source: 'archive', url: 'plugins/p-1.zip', sha256: sha(bytes) },
+      };
+      const s3 = fakeS3({
+        [KEY]: JSON.stringify({
+          plugins: [skills === undefined ? plugin : { ...plugin, skills }],
+        }),
+        'catalogue/company/plugins/p-1.zip': bytes,
+      });
+      const adapter = createS3PluginAdapter({ source, s3 });
+      const commit = await adapter.resolveCommit();
+      const entries = await adapter.fetchTreeEntries(commit, {
+        pathPrefix: '',
+        assertNotCancelled: noop,
+      });
+      return Object.fromEntries(entries.map((e) => [e.path, e.siteSkillId]));
+    }
+
+    // Catches: one plugin-level id copied to every folder.
+    it('gives each skill folder its own id by the part after "~"', async () => {
+      const ids = await entriesFor(['acme~review', 'acme~research']);
+      expect(ids).toEqual({
+        'p/skills/research/SKILL.md': 'acme~research',
+        'p/skills/review/SKILL.md': 'acme~review',
+        'p/skills/review/notes.md': 'acme~review',
+      });
+    });
+
+    // Catches: endsWith/includes matching instead of an exact name match.
+    it('gives no id to a folder whose name only partly matches', async () => {
+      const ids = await entriesFor(['acme~research-extra', 'acme~view']);
+      expect(Object.values(ids)).toEqual([undefined, undefined, undefined]);
+    });
+
+    // Catches: falling back to the first id when nothing matches.
+    it('gives no id to an unmatched folder while matched ones keep theirs', async () => {
+      const ids = await entriesFor(['acme~research']);
+      expect(ids['p/skills/research/SKILL.md']).toBe('acme~research');
+      expect(ids['p/skills/review/SKILL.md']).toBeUndefined();
+    });
+
+    // Catches: still reading a plugin-level id.
+    it('gives no id without a skills array, even with a legacy plugin id', async () => {
+      const bytes = await makeZip(twoSkills);
+      const s3 = fakeS3({
+        [KEY]: JSON.stringify({
+          plugins: [
+            {
+              name: 'p',
+              id: 'acme~research',
+              source: { source: 'archive', url: 'plugins/p-1.zip', sha256: sha(bytes) },
+            },
+          ],
+        }),
+        'catalogue/company/plugins/p-1.zip': bytes,
+      });
+      const adapter = createS3PluginAdapter({ source, s3 });
+      const entries = await adapter.fetchTreeEntries(await adapter.resolveCommit(), {
+        pathPrefix: '',
+        assertNotCancelled: noop,
+      });
+      expect(entries.every((e) => !('siteSkillId' in e))).toBe(true);
+    });
+
+    // Catches: swallowing a bad array, and accepting [] or non-array values.
+    it.each([[['']], [[7]], ['acme~research'], [null], [[null]]])(
+      'rejects the invalid skills value %p',
+      async (skills) => {
+        await expect(entriesFor(skills)).rejects.toMatchObject({
+          code: 'S3_INVALID_MARKETPLACE',
+        });
+      },
+    );
+  });
+
   describe('size bounds', () => {
     afterEach(() => jest.restoreAllMocks());
 

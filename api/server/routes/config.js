@@ -7,6 +7,7 @@ const {
   getCloudFrontConfig,
   getAppConfigOptionsFromUser,
   resolveBuildInfo,
+  readSkillsSiteConfig,
   resolveTitleTiming,
   sanitizeModelSpecs,
   excludeHiddenModelSpecs,
@@ -337,6 +338,8 @@ router.get('/', async function (req, res) {
       }
     }
 
+    const skillsSite = readSkillsSiteConfig(process.env);
+
     /** @type {TStartupConfig} */
     const payload = {
       ...preLoginPayload,
@@ -370,6 +373,7 @@ router.get('/', async function (req, res) {
       ...(codeEnvironmentTransitionVersion != null ? { codeEnvironmentTransitionVersion } : {}),
       ...(cloudFront ? { cloudFront } : {}),
       ...(rum ? { rum } : {}),
+      ...(skillsSite ? { skillsSiteUrl: skillsSite.siteUrl } : {}),
       fileUploadSseEnabled: isEnabled(process.env.FILE_UPLOAD_SSE_ENABLED),
       endpointsDropParamsMap: endpointsDropParamsMap,
     };

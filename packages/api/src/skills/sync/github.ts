@@ -834,6 +834,7 @@ async function prepareRemoteSkill(params: {
     );
   }
   const upstreamId = makeUpstreamId(source, discovered.rootPath);
+  const siteSkillId = discovered.skillMd.siteSkillId;
   const fallbackName = toSkillName(path.posix.basename(discovered.rootPath) || source.id);
   const sourceMetadata = {
     provider: PROVIDER,
@@ -842,6 +843,7 @@ async function prepareRemoteSkill(params: {
     ...(source.type === 's3'
       ? { bucket: source.bucket, key: source.key, zipSha: commitSha }
       : { owner: source.owner, repo: source.repo, ref: source.ref }),
+    ...(siteSkillId && { siteSkillId }),
     skillPath: discovered.rootPath,
     commitSha,
     skillBlobSha: discovered.skillMd.id,

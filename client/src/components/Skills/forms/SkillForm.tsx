@@ -11,13 +11,14 @@ import {
   useToastContext,
 } from '@librechat/client';
 import {
+  siteSkillUrl,
   InvocationMode,
   SKILL_NAME_PATTERN,
   SKILL_NAME_MAX_LENGTH,
   SKILL_DESCRIPTION_MAX_LENGTH,
 } from 'librechat-data-provider';
 import type { TSkill, TSkillWarning, TUpdateSkillPayload } from 'librechat-data-provider';
-import { useGetSkillQuery, useUpdateSkillMutation } from '~/data-provider';
+import { useGetSkillQuery, useGetStartupConfig, useUpdateSkillMutation } from '~/data-provider';
 import { useLocalize, useSkillPermissions } from '~/hooks';
 import SkillContentEditor from './SkillContentEditor';
 import CategorySelector from './CategorySelector';
@@ -55,6 +56,7 @@ function toValues(skill: TSkill | undefined): SkillFormValues | undefined {
 
 export default function SkillForm({ skillId }: SkillFormProps) {
   const localize = useLocalize();
+  const { data: startupConfig } = useGetStartupConfig();
   const navigate = useNavigate();
   const { showToast } = useToastContext();
   const [warnings, setWarnings] = useState<TSkillWarning[] | null>(null);
@@ -159,7 +161,14 @@ export default function SkillForm({ skillId }: SkillFormProps) {
     );
   }
 
-  const readOnly = !permissions.canEdit;
+  const isSite = skill.source === 'site';
+  const readOnly = isSite || !permissions.canEdit;
+  const meta = skill.sourceMetadata;
+  const siteSkillId = meta && 'siteSkillId' in meta ? meta.siteSkillId : undefined;
+  const siteEditUrl =
+    isSite && typeof siteSkillId === 'string' && startupConfig?.skillsSiteUrl
+      ? siteSkillUrl(startupConfig.skillsSiteUrl, siteSkillId)
+      : undefined;
   const saveDisabled = !isDirty || !isValid || isSubmitting || updateSkill.isLoading;
 
   return (
@@ -225,7 +234,7 @@ export default function SkillForm({ skillId }: SkillFormProps) {
             />
             <div className="flex shrink-0 items-center gap-2">
               <CategorySelector />
-              <ShareSkill skill={skill} />
+              {!isSite && <ShareSkill skill={skill} />}
               {permissions.canDelete && (
                 <DeleteSkill
                   skillId={skill._id}
@@ -241,6 +250,12 @@ export default function SkillForm({ skillId }: SkillFormProps) {
           <span>{localize('com_ui_skill_version', { 0: String(skill.version) })}</span>
           <span aria-hidden="true">·</span>
           <span>{skill.authorName}</span>
+          {isSite && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>{localize('com_ui_skill_site_badge')}</span>
+            </>
+          )}
         </div>
 
         {readOnly && (
@@ -249,8 +264,20 @@ export default function SkillForm({ skillId }: SkillFormProps) {
             className="mt-4 flex items-start gap-2 rounded-md border border-status-warning-border bg-status-warning-subtle p-3 text-sm text-status-warning"
           >
             <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-            <span>{localize('com_ui_skill_no_edit_permission')}</span>
+            <span>
+              {localize(
+                isSite ? 'com_ui_skill_site_readonly_note' : 'com_ui_skill_no_edit_permission',
+              )}
+            </span>
           </div>
+        )}
+
+        {siteEditUrl && (
+          <Button asChild variant="outline" size="sm" className="mt-3">
+            <a href={siteEditUrl} target="_blank" rel="noopener noreferrer">
+              {localize('com_ui_skill_site_edit')}
+            </a>
+          </Button>
         )}
 
         {warnings && warnings.length > 0 && (
@@ -319,11 +346,13 @@ export default function SkillForm({ skillId }: SkillFormProps) {
             )}
           />
 
-          <SkillContentEditor
-            name="body"
-            isEditing={isEditingContent}
-            setIsEditing={setIsEditingContent}
-          />
+          <fieldset disabled={isSite} className="contents">
+            <SkillContentEditor
+              name="body"
+              isEditing={isEditingContent}
+              setIsEditing={setIsEditingContent}
+            />
+          </fieldset>
 
           {!readOnly && (
             <div className="mt-4 flex items-center justify-end gap-2">

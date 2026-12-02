@@ -23,6 +23,16 @@ const mockListWorkspaceFiles = jest.fn();
 const mockWriteWorkspaceFile = jest.fn();
 const mockPreviewWorkspaceEdit = jest.fn();
 const mockEditWorkspaceFile = jest.fn();
+const mockReadSkillsSiteConfig = jest.fn();
+const SITE_SKILLS = { siteUrl: 'https://skills.example.test' };
+let mockSiteDepsParams;
+const mockCreateSiteSkillDeps = jest.fn((params) => {
+  mockSiteDepsParams = params;
+  return SITE_SKILLS;
+});
+const mockCreateAxiosInstance = jest.fn(() => ({ request: jest.fn() }));
+const mockCreateOpenIDSessionTokenProvider = jest.fn();
+const SITE_CONFIG = { apiUrl: 'https://api.example.test', siteUrl: 'https://skills.example.test' };
 
 jest.mock('~/server/services/Files/strategies', () => ({
   getStrategyFunctions: (...args) => mockGetStrategyFunctions(...args),
@@ -50,6 +60,9 @@ jest.mock('@librechat/api', () => ({
   createDeploymentSkillMethods: (...args) => mockCreateDeploymentSkillMethods(...args),
   createSkillFileSaver: (...args) => mockCreateSkillFileSaver(...args),
   createSkillManagementFileSaver: (...args) => mockCreateSkillManagementFileSaver(...args),
+  readSkillsSiteConfig: (...args) => mockReadSkillsSiteConfig(...args),
+  createSiteSkillDeps: (...args) => mockCreateSiteSkillDeps(...args),
+  createAxiosInstance: mockCreateAxiosInstance,
   enrichWithSkillConfigurable: jest.fn(),
   getDeploymentSkillDownloadStream: jest.fn(),
   getStorageMetadata: (...args) => mockGetStorageMetadata(...args),
@@ -81,9 +94,20 @@ jest.mock('~/server/utils/getFileStrategy', () => ({
 const mockDb = {
   getSkillFileByPath: jest.fn(),
   upsertSkillFile: jest.fn(),
+  findSiteSkillCopy: jest.fn(),
+  upsertSiteSkillCopy: jest.fn(),
+  findFeedSkillBySiteId: jest.fn(),
+  setSkillState: jest.fn(),
+  deleteSkill: jest.fn(),
 };
 
 jest.mock('~/models', () => mockDb);
+
+jest.mock('~/server/services/OpenIDSessionRefresh', () => ({
+  createOpenIDSessionTokenProvider: mockCreateOpenIDSessionTokenProvider,
+}));
+
+mockReadSkillsSiteConfig.mockReturnValue(SITE_CONFIG);
 
 const { getSkillToolDeps, getSkillManagementFileSaver } = require('./skillDeps');
 
@@ -180,5 +204,39 @@ describe('skillDeps saveSkillFileContent', () => {
     });
     expect(mockSaveSkillManagementFileContent).toHaveBeenCalledWith(params);
     expect(mockSaveSkillFileContent).not.toHaveBeenCalled();
+  });
+});
+
+describe('skillDeps site skills wiring', () => {
+  it('hands the site config, its own db and permission functions, and the token provider to the module', () => {
+    const params = mockSiteDepsParams;
+    const db = mockDb;
+    expect(params.config).toBe(SITE_CONFIG);
+    expect(params.db).toEqual({
+      findSiteSkillCopy: db.findSiteSkillCopy,
+      upsertSiteSkillCopy: db.upsertSiteSkillCopy,
+      findFeedSkillBySiteId: db.findFeedSkillBySiteId,
+      setSkillState: db.setSkillState,
+      deleteSkill: db.deleteSkill,
+    });
+    expect(params.checkPermission).toBe(
+      require('~/server/services/PermissionService').checkPermission,
+    );
+    expect(params.createTokenProvider).toBe(mockCreateOpenIDSessionTokenProvider);
+    expect(params.createHttp).toBe(mockCreateAxiosInstance);
+    expect(getSkillToolDeps().siteSkills).toBe(SITE_SKILLS);
+  });
+
+  it('grants the owner through the same call shape as a chat-made skill', async () => {
+    await mockSiteDepsParams.grantSkillOwner({ req: { user: { id: 'u1' } }, skillId: 'skill-1' });
+
+    expect(require('~/server/services/PermissionService').grantPermission).toHaveBeenCalledWith({
+      principalType: 'USER',
+      principalId: 'u1',
+      resourceType: 'SKILL',
+      resourceId: 'skill-1',
+      accessRoleId: 'SKILL_OWNER',
+      grantedBy: 'u1',
+    });
   });
 });

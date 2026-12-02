@@ -1,6 +1,112 @@
 import { buildApprovalPreview, buildApprovalPreviews } from '../preview';
 
 describe('buildApprovalPreview', () => {
+  describe('skills_site_update', () => {
+    const update = (args: unknown) =>
+      buildApprovalPreview({
+        name: 'skills_site_update',
+        source: 'librechat_code',
+        tool_call_id: 'call-1',
+        arguments: args as Record<string, unknown>,
+      });
+
+    test('names the skill and the folder instead of dumping JSON', () => {
+      expect(update({ id: 's1', name: 'Release notes', folder: '/mnt/data/notes' })).toMatchObject({
+        kind: 'skill_update',
+        target: 'Release notes',
+        body: '/mnt/data/notes',
+        truncated: false,
+      });
+    });
+
+    test('reads JSON-string arguments too', () => {
+      expect(update(JSON.stringify({ id: 's1', name: 'N', folder: 'f' }))).toMatchObject({
+        kind: 'skill_update',
+        target: 'N',
+        body: 'f',
+      });
+    });
+
+    test.each([
+      ['missing folder', { id: 's1', name: 'N' }],
+      ['empty name', { id: 's1', name: '', folder: 'f' }],
+      ['non-string folder', { id: 's1', name: 'N', folder: 3 }],
+    ])('falls back to the JSON preview on %s', (_label, args) => {
+      const preview = update(args);
+      expect(preview.kind).toBe('generic');
+      expect(JSON.parse(preview.body)).toEqual(args);
+    });
+
+    test('other site tools keep the JSON preview', () => {
+      const preview = buildApprovalPreview({
+        name: 'skills_site_versions',
+        tool_call_id: 'call-1',
+        arguments: { id: 's1', name: 'N' },
+      });
+      expect(preview.kind).toBe('generic');
+    });
+  });
+
+  describe('skills_site_share', () => {
+    const share = (sharing: unknown) =>
+      buildApprovalPreview({
+        name: 'skills_site_share',
+        tool_call_id: 'call-1',
+        arguments: { id: 's1', name: 'Release notes', sharing },
+      });
+
+    test('names the skill and says who it is shared with', () => {
+      // catches: dropping the level, so the card cannot tell private from everyone
+      expect(share({ level: 'everyone' })).toMatchObject({
+        kind: 'skill_share',
+        sharingLevel: 'everyone',
+        target: 'Release notes',
+        body: '',
+      });
+      expect(share({ level: 'private' })).toMatchObject({ sharingLevel: 'private', body: '' });
+    });
+
+    test('lists the named groups in the order given', () => {
+      expect(share({ level: 'groups', groups: ['Design', 'Ops'] })).toMatchObject({
+        kind: 'skill_share',
+        sharingLevel: 'groups',
+        body: 'Design, Ops',
+      });
+    });
+
+    test.each([
+      ['no groups', { level: 'groups', groups: [] }],
+      ['unknown level', { level: 'team' }],
+      ['missing sharing', undefined],
+    ])('falls back to the JSON preview on %s', (_label, sharing) => {
+      expect(share(sharing).kind).toBe('generic');
+    });
+  });
+
+  describe('skills_site_restore', () => {
+    const restore = (args: unknown) =>
+      buildApprovalPreview({
+        name: 'skills_site_restore',
+        tool_call_id: 'call-1',
+        arguments: args as Record<string, unknown>,
+      });
+
+    test('names the skill and the version', () => {
+      expect(restore({ id: 's1', name: 'Release notes', versionId: 'v3' })).toMatchObject({
+        kind: 'skill_restore',
+        target: 'Release notes',
+        body: 'v3',
+      });
+    });
+
+    test.each([
+      ['missing version', { id: 's1', name: 'N' }],
+      ['empty version', { id: 's1', name: 'N', versionId: '' }],
+    ])('falls back to the JSON preview on %s', (_label, args) => {
+      expect(restore(args).kind).toBe('generic');
+    });
+  });
+
   test('shows named action arguments instead of an empty command', () => {
     const preview = buildApprovalPreview({
       name: 'bash_tool',

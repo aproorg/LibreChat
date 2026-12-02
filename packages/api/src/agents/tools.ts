@@ -1,6 +1,7 @@
 import {
   Tools,
   Constants,
+  SITE_SKILL_TOOLS,
   normalizeActionToolName,
   normalizeServerName,
   splitMCPToolKey,
@@ -64,6 +65,8 @@ export function isCodeSessionToolName(
     CODE_EXECUTION_TOOLS.has(name) ||
     name === SEARCH_WORKSPACE_TOOL_NAME ||
     name === LIST_WORKSPACE_FILES_TOOL_NAME ||
+    name === SITE_SKILL_TOOLS.save ||
+    name === SITE_SKILL_TOOLS.update ||
     hostFileAuthoringToolNames?.has(name) === true
   );
 }

@@ -34,6 +34,7 @@ const {
   executeWorkspaceTool,
   selectCodeFiles,
   getCodeFileInfo,
+  execSandboxCommand: execSandboxCommandWithDeps,
   getCodeFileContextLine,
   appendCodeFileContextLine,
   getUploadedCodeEnvFilename,
@@ -1633,6 +1634,16 @@ async function writeSandboxFile({
   }
 }
 
+/** Runs one bash command in the code-execution sandbox; `null` when codeapi is unavailable. */
+function execSandboxCommand(params) {
+  return execSandboxCommandWithDeps(params, {
+    request: axios,
+    getBaseURL: getCodeBaseURL,
+    getAuthHeaders: getCodeApiAuthHeaders,
+    logAxiosError,
+  });
+}
+
 module.exports = {
   CodeResourceRecoveryError,
   primeFiles,
@@ -1649,5 +1660,6 @@ module.exports = {
   readSandboxFile,
   readSandboxImage,
   writeSandboxFile,
+  execSandboxCommand,
   runPreviewFinalize,
 };

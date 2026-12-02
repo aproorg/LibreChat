@@ -3472,12 +3472,16 @@ describe('createGitHubSkillSyncRunner', () => {
 });
 
 /** Stands in for any provider: a flat repository held in memory. */
-function createFakeAdapter(files: Record<string, string>): GitRepoAdapter {
+function createFakeAdapter(
+  files: Record<string, string>,
+  siteSkillIds: Record<string, string> = {},
+): GitRepoAdapter {
   const entries: RepoTreeEntry[] = Object.entries(files).map(([path, content]) => ({
     path,
     type: 'blob',
     id: `${path}@1`,
     size: Buffer.byteLength(content),
+    ...(siteSkillIds[path] && { siteSkillId: siteSkillIds[path] }),
   }));
   return {
     resolveCommit: async () => ({ id: 'fake-commit', treeId: 'fake-tree' }),
@@ -3520,6 +3524,30 @@ describe('repository adapter seam', () => {
         }),
       }),
     );
+  });
+
+  it('keeps the adapter-supplied site skill id on the mirrored skill, and only then', async () => {
+    const md = '---\nname: research\ndescription: Research things\n---\nBody';
+    const withId = createDeps({
+      createAdapter: () =>
+        createFakeAdapter(
+          { 'skills/research/SKILL.md': md },
+          { 'skills/research/SKILL.md': 'acme~research' },
+        ),
+    });
+    await createGitHubSkillSyncRunner(withId).runOnce();
+    expect(withId.createSkill).toHaveBeenCalledWith(
+      expect.objectContaining({
+        sourceMetadata: expect.objectContaining({ siteSkillId: 'acme~research' }),
+      }),
+    );
+
+    const withoutId = createDeps({
+      createAdapter: () => createFakeAdapter({ 'skills/research/SKILL.md': md }),
+    });
+    await createGitHubSkillSyncRunner(withoutId).runOnce();
+    const [input] = (withoutId.createSkill as jest.Mock).mock.calls[0];
+    expect('siteSkillId' in input.sourceMetadata).toBe(false);
   });
 
   it('re-downloads a file only when the adapter reports a new content id', async () => {

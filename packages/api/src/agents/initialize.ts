@@ -66,6 +66,7 @@ import type { RepositoryInstructionSource } from '../code/instructions';
 import type { TextContentFragment } from '../protection/types';
 import type { CheckAccessParams } from '../middleware/access';
 import type { MCPToolAlias } from '~/tools/classification';
+import type { OpenIDRequest } from '~/auth/openid/types';
 import type { AgentExecutionContext } from './runtime';
 import type { Access } from '~/access';
 import {
@@ -141,6 +142,7 @@ import { applyBackgroundToolCalls } from './background';
 import { applyTurnDelivery } from './files/delivery';
 import { generateArtifactsPrompt } from '~/prompts';
 import { getProviderConfig } from '~/endpoints';
+import { isHITLEnabled } from './hitl/policy';
 import { assertAgentAccess } from './access';
 import { primeResources } from './resources';
 
@@ -931,6 +933,8 @@ export interface InitializeAgentParams {
   accessibleSkillIds?: import('mongoose').Types.ObjectId[];
   /** Whether skill file authoring should be exposed even before a user has viewable skills. */
   skillAuthoringAvailable?: boolean;
+  /** The deployment configures the skills site; the caller owns that decision. */
+  siteSkillsConfigured?: boolean;
   /** Whether the code execution environment is available (execute_code capability enabled) */
   codeEnvAvailable?: boolean;
   /**
@@ -2447,13 +2451,24 @@ export async function initializeAgent(
    * can write `skills/{skillName}/SKILL.md` needs the tool bound at init to
    * invoke what it creates later in the same conversation.
    */
-  if ((accessibleSkillIds && accessibleSkillIds.length > 0) || skillAuthoringAvailable) {
+  const siteSkillsAvailable =
+    params.siteSkillsConfigured === true &&
+    Boolean((params.req as OpenIDRequest | undefined)?.session?.openidTokens);
+  if (
+    (accessibleSkillIds && accessibleSkillIds.length > 0) ||
+    skillAuthoringAvailable ||
+    siteSkillsAvailable
+  ) {
     const skillResult = await injectSkillCatalog({
       agent,
       toolDefinitions,
       toolRegistry,
       accessibleSkillIds: accessibleSkillIds ?? [],
       skillAuthoringAvailable,
+      siteSkillsAvailable,
+      siteSkillUpdateAvailable: isHITLEnabled(
+        runtime.appConfig?.endpoints?.[EModelEndpoint.agents]?.toolApproval,
+      ),
       contextWindowTokens: Number(agentMaxContextTokens) || 200_000,
       listSkillsByAccess: db?.listSkillsByAccess,
       codeEnvAvailable: effectiveCodeEnvAvailable,

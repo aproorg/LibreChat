@@ -1486,3 +1486,47 @@ describe('User Methods - Database Tests', () => {
     });
   });
 });
+
+describe('setSkillState', () => {
+  const mk = () => User.create({ email: 'skill-state@example.com', provider: 'local' });
+
+  test('sets one key and keeps the others', async () => {
+    const user = await mk();
+    await User.updateOne({ _id: user._id }, { $set: { 'skillStates.a': false } });
+    const result = await methods.setSkillState(String(user._id), 'b', true, 5);
+    expect(result).toEqual({ ok: true });
+    expect((await User.findById(user._id).lean())?.skillStates).toEqual({ a: false, b: true });
+  });
+
+  test('answers skill_states_full when a new key would pass the cap', async () => {
+    const user = await mk();
+    await User.updateOne({ _id: user._id }, { $set: { 'skillStates.a': true } });
+    expect(await methods.setSkillState(String(user._id), 'b', true, 1)).toEqual({
+      ok: false,
+      error: { code: 'skill_states_full' },
+    });
+    expect(await methods.setSkillState(String(user._id), 'a', false, 1)).toEqual({ ok: true });
+  });
+
+  test('answers user_not_found, not skill_states_full, for a user that does not exist', async () => {
+    const missing = String(new mongoose.Types.ObjectId());
+    expect(await methods.setSkillState(missing, 'a', true, 5)).toEqual({
+      ok: false,
+      error: { code: 'user_not_found' },
+    });
+  });
+
+  test('invalidates the cached auth user document', async () => {
+    enableAuthUserDocCache();
+    const user = await mk();
+    const indexKey = `${AUTH_USER_DOC_BY_ID_PREFIX}:${user._id}`;
+    const cache = {
+      get: jest.fn().mockResolvedValue(['auth-cache-key-a']),
+      delete: jest.fn().mockResolvedValue(true),
+    };
+    const withCache = createUserMethods(mongoose, { getCache: jest.fn().mockReturnValue(cache) });
+    await withCache.setSkillState(String(user._id), 'a', true, 5);
+    expect(cache.delete).toHaveBeenCalledWith('auth-cache-key-a');
+    expect(cache.delete).toHaveBeenCalledWith(indexKey);
+  });
+});

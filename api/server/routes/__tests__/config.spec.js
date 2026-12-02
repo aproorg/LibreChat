@@ -109,6 +109,8 @@ afterEach(() => {
   delete process.env.ALLOW_ACCOUNT_DELETION;
   delete process.env.ADMIN_PANEL_URL;
   delete process.env.ENABLE_INSIGHTS;
+  delete process.env.SKILLS_API_URL;
+  delete process.env.SKILLS_SITE_URL;
   delete process.env.ANALYTICS_GTM_ID;
   delete process.env.CUSTOM_FOOTER;
   delete process.env.HELP_AND_FAQ_URL;
@@ -476,6 +478,19 @@ describe('GET /api/config', () => {
       expect(response.body.bundlerURL).toBe('https://bundler.test');
       expect(response.body.staticBundlerURL).toBe('https://static-bundler.test');
       expect(response.body.conversationImportMaxFileSize).toBe(5000000);
+    });
+
+    it('should advertise the skills site URL only when the site config is complete', async () => {
+      mockGetAppConfig.mockResolvedValue(baseAppConfig);
+      const app = createApp(mockUser);
+
+      process.env.SKILLS_SITE_URL = 'https://skills.example.com';
+      let response = await request(app).get('/api/config');
+      expect(response.body).not.toHaveProperty('skillsSiteUrl');
+
+      process.env.SKILLS_API_URL = 'https://api.skills.example.com';
+      response = await request(app).get('/api/config');
+      expect(response.body.skillsSiteUrl).toBe('https://skills.example.com');
     });
 
     it('should advertise Insights only when ENABLE_INSIGHTS is enabled', async () => {
