@@ -11,13 +11,14 @@ import {
   useToastContext,
 } from '@librechat/client';
 import {
+  siteSkillUrl,
   InvocationMode,
   SKILL_NAME_PATTERN,
   SKILL_NAME_MAX_LENGTH,
   SKILL_DESCRIPTION_MAX_LENGTH,
 } from 'librechat-data-provider';
 import type { TSkill, TSkillWarning, TUpdateSkillPayload } from 'librechat-data-provider';
-import { useGetSkillQuery, useUpdateSkillMutation } from '~/data-provider';
+import { useGetSkillQuery, useGetStartupConfig, useUpdateSkillMutation } from '~/data-provider';
 import { useLocalize, useSkillPermissions } from '~/hooks';
 import SkillContentEditor from './SkillContentEditor';
 import CategorySelector from './CategorySelector';
@@ -55,6 +56,7 @@ function toValues(skill: TSkill | undefined): SkillFormValues | undefined {
 
 export default function SkillForm({ skillId }: SkillFormProps) {
   const localize = useLocalize();
+  const { data: startupConfig } = useGetStartupConfig();
   const navigate = useNavigate();
   const { showToast } = useToastContext();
   const [warnings, setWarnings] = useState<TSkillWarning[] | null>(null);
@@ -161,6 +163,12 @@ export default function SkillForm({ skillId }: SkillFormProps) {
 
   const isSite = skill.source === 'site';
   const readOnly = isSite || !permissions.canEdit;
+  const meta = skill.sourceMetadata;
+  const siteSkillId = meta && 'siteSkillId' in meta ? meta.siteSkillId : undefined;
+  const siteEditUrl =
+    isSite && typeof siteSkillId === 'string' && startupConfig?.skillsSiteUrl
+      ? siteSkillUrl(startupConfig.skillsSiteUrl, siteSkillId)
+      : undefined;
   const saveDisabled = !isDirty || !isValid || isSubmitting || updateSkill.isLoading;
 
   return (
@@ -262,6 +270,14 @@ export default function SkillForm({ skillId }: SkillFormProps) {
               )}
             </span>
           </div>
+        )}
+
+        {siteEditUrl && (
+          <Button asChild variant="outline" size="sm" className="mt-3">
+            <a href={siteEditUrl} target="_blank" rel="noopener noreferrer">
+              {localize('com_ui_skill_site_edit')}
+            </a>
+          </Button>
         )}
 
         {warnings && warnings.length > 0 && (

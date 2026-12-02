@@ -8,8 +8,10 @@ import SkillListItem from '../lists/SkillListItem';
 import SkillForm from '../forms/SkillForm';
 
 let mockSkill: Partial<TSkill> = {};
+let mockStartup: { skillsSiteUrl?: string } = {};
 
 jest.mock('~/data-provider', () => ({
+  useGetStartupConfig: () => ({ data: mockStartup }),
   useListSkillFilesQuery: () => ({ data: { files: [] } }),
   useGetSkillQuery: () => ({ data: mockSkill, isLoading: false, isError: false }),
   useUpdateSkillMutation: () => ({ mutate: jest.fn(), isLoading: false }),
@@ -30,9 +32,12 @@ jest.mock('~/hooks', () => ({
 jest.mock('@librechat/client', () => ({
   Label: ({ children }: { children: React.ReactNode }) => <label>{children}</label>,
   Input: (props: React.InputHTMLAttributes<HTMLInputElement>) => <input {...props} />,
-  Button: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement>) => (
-    <button {...props}>{children}</button>
-  ),
+  Button: ({
+    children,
+    asChild,
+    ...props
+  }: React.ButtonHTMLAttributes<HTMLButtonElement> & { asChild?: boolean }) =>
+    asChild ? children : <button {...props}>{children}</button>,
   Skeleton: () => <div />,
   Spinner: () => <span />,
   MorphIcon: () => <span />,
@@ -104,6 +109,28 @@ describe('site skill is read-only in the skills panel', () => {
     expect(screen.queryByTestId('share')).toBeNull();
     const body = screen.getByTestId('edit-body').closest('fieldset') as HTMLFieldSetElement;
     expect(body.disabled).toBe(true);
+  });
+
+  it('form links a site skill to its page on the skills site', () => {
+    mockStartup = { skillsSiteUrl: 'https://skills.example.com/' };
+    mockSkill = { ...base, source: 'site', sourceMetadata: { siteSkillId: 'a b/1' } };
+    wrap(<SkillForm skillId="s1" />);
+    const link = screen.getByText('com_ui_skill_site_edit').closest('a') as HTMLAnchorElement;
+    expect(link.getAttribute('href')).toBe('https://skills.example.com/#/skill/a%20b%2F1');
+    expect(link.target).toBe('_blank');
+    expect(link.rel).toBe('noopener noreferrer');
+  });
+
+  it('form has no site link without the startup URL or for an inline skill', () => {
+    mockStartup = {};
+    mockSkill = { ...base, source: 'site', sourceMetadata: { siteSkillId: 'x1' } };
+    const { unmount } = wrap(<SkillForm skillId="s1" />);
+    expect(screen.queryByText('com_ui_skill_site_edit')).toBeNull();
+    unmount();
+    mockStartup = { skillsSiteUrl: 'https://skills.example.com' };
+    mockSkill = { ...base, source: 'inline', sourceMetadata: { siteSkillId: 'x1' } };
+    wrap(<SkillForm skillId="s1" />);
+    expect(screen.queryByText('com_ui_skill_site_edit')).toBeNull();
   });
 
   it('form stays editable for an inline skill the user can edit', () => {
