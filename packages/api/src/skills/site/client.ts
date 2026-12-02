@@ -143,7 +143,22 @@ async function readSkill(call: Call, id: SiteSkillId | string) {
   }
 }
 
-export function createSkillsSiteClient(deps: SkillsSiteClientDeps) {
+type Reply<S extends z.ZodType> = Promise<SiteSkillResult<z.output<S>>>;
+type SkillReply = Reply<typeof siteSkillReadSchema>;
+
+export interface SkillsSiteClient {
+  search: (q: string) => Reply<typeof siteSkillListSchema>;
+  list: (scope: 'mine' | 'shared') => Reply<typeof siteSkillListSchema>;
+  read: (id: SiteSkillId | string) => SkillReply;
+  importSkill: (files: SiteSkillFile[]) => SkillReply;
+  update: (id: SiteSkillId | string, files: SiteSkillFile[]) => SkillReply;
+  share: (id: SiteSkillId | string, sharing: SiteSkillSharing) => SkillReply;
+  groups: () => Reply<typeof siteGroupListSchema>;
+  versions: (id: SiteSkillId | string) => Reply<typeof siteSkillVersionListSchema>;
+  restore: (id: SiteSkillId | string, versionId: string) => SkillReply;
+}
+
+export function createSkillsSiteClient(deps: SkillsSiteClientDeps): SkillsSiteClient {
   const call = createCaller(deps);
 
   return {

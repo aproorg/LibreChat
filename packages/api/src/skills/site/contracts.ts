@@ -26,14 +26,46 @@ const siteSkillId = z
   .min(1)
   .transform((id) => id as SiteSkillId);
 
-export const siteSkillFileSchema = z.object({
+type Schema<T> = z.ZodType<T, z.ZodTypeDef, unknown>;
+
+export type SiteSkillFile = { path: string; content: string; binary: boolean };
+export type SiteSkillSharing =
+  | { level: 'private' }
+  | { level: 'groups'; groups: string[] }
+  | { level: 'everyone' };
+export type SiteGroup = { id: string; name: string };
+export type SiteSkill = {
+  id: SiteSkillId;
+  name: string;
+  description: string;
+  ownerId: string;
+  ownerDisplayName: string;
+  visibility?: string;
+  sharing: SiteSkillSharing;
+  sharedGroups?: SiteGroup[];
+  delivery?: string;
+  updatedAt: string;
+};
+/** `files` is empty and the files arrive in `filesParts` pieces when the skill is paged. */
+export type SiteSkillRead = SiteSkill & {
+  files: SiteSkillFile[];
+  filesParts?: number;
+  filesVersion?: string;
+};
+export type SiteSkillVersion = {
+  id: string;
+  savedAt: string;
+  savedByDisplayName: string;
+  cause: 'save' | 'upload' | 'restore';
+};
+
+export const siteSkillFileSchema: Schema<SiteSkillFile> = z.object({
   path: z.string(),
   content: z.string(),
   binary: z.boolean(),
 });
-export type SiteSkillFile = z.infer<typeof siteSkillFileSchema>;
 
-export const siteSkillSharingSchema = z.discriminatedUnion('level', [
+export const siteSkillSharingSchema: Schema<SiteSkillSharing> = z.discriminatedUnion('level', [
   z.object({ level: z.literal('private') }),
   z.object({
     level: z.literal('groups'),
@@ -41,12 +73,13 @@ export const siteSkillSharingSchema = z.discriminatedUnion('level', [
   }),
   z.object({ level: z.literal('everyone') }),
 ]);
-export type SiteSkillSharing = z.infer<typeof siteSkillSharingSchema>;
 
-export const siteGroupSchema = z.object({ id: z.string().min(1), name: z.string() });
-export type SiteGroup = z.infer<typeof siteGroupSchema>;
+export const siteGroupSchema: Schema<SiteGroup> = z.object({
+  id: z.string().min(1),
+  name: z.string(),
+});
 
-export const siteSkillSummarySchema = z.object({
+const siteSkillSummaryShape = {
   id: siteSkillId,
   name: z.string(),
   description: z.string(),
@@ -57,26 +90,25 @@ export const siteSkillSummarySchema = z.object({
   sharedGroups: z.array(siteGroupSchema).optional(),
   delivery: z.string().optional(),
   updatedAt: z.string(),
-});
-export type SiteSkill = z.infer<typeof siteSkillSummarySchema>;
+};
+export const siteSkillSummarySchema: Schema<SiteSkill> = z.object(siteSkillSummaryShape);
 
-/** `files` is empty and the files arrive in `filesParts` pieces when the skill is paged. */
-export const siteSkillReadSchema = siteSkillSummarySchema.extend({
+export const siteSkillReadSchema: Schema<SiteSkillRead> = z.object({
+  ...siteSkillSummaryShape,
   files: z.array(siteSkillFileSchema),
   filesParts: z.number().int().min(1).max(27).optional(),
   filesVersion: z.string().optional(),
 });
-export type SiteSkillRead = z.infer<typeof siteSkillReadSchema>;
 
-export const siteSkillListSchema = z.array(siteSkillSummarySchema);
-export const siteGroupListSchema = z.array(siteGroupSchema);
-export const siteFilePartSchema = z.object({ data: z.string() });
+export const siteSkillListSchema: Schema<SiteSkill[]> = z.array(siteSkillSummarySchema);
+export const siteGroupListSchema: Schema<SiteGroup[]> = z.array(siteGroupSchema);
+export const siteFilePartSchema: Schema<{ data: string }> = z.object({ data: z.string() });
 
-export const siteSkillVersionSchema = z.object({
+export const siteSkillVersionSchema: Schema<SiteSkillVersion> = z.object({
   id: z.string().min(1),
   savedAt: z.string(),
   savedByDisplayName: z.string(),
   cause: z.enum(['save', 'upload', 'restore']),
 });
-export type SiteSkillVersion = z.infer<typeof siteSkillVersionSchema>;
-export const siteSkillVersionListSchema = z.array(siteSkillVersionSchema);
+export const siteSkillVersionListSchema: Schema<SiteSkillVersion[]> =
+  z.array(siteSkillVersionSchema);
