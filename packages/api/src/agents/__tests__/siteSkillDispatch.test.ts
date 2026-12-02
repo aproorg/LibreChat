@@ -375,6 +375,7 @@ describe('site skill activate through the tool-execute handler', () => {
     }));
     const setSkillState = jest.fn(async () => ({ ok: true as const }));
     const canView = jest.fn(async () => true);
+    const grantOwner = jest.fn(async () => undefined);
     const handler = createToolExecuteHandler({
       loadTools: jest.fn(async () => ({
         loadedTools: [] as never[],
@@ -391,11 +392,13 @@ describe('site skill activate through the tool-execute handler', () => {
         copy: withCopy
           ? {
               canViewSkill: canView,
+              grantOwner: grantOwner,
               deps: {
                 findSiteSkillCopy: async () => null,
                 upsertSiteSkillCopy: upsert,
                 findFeedSkillBySiteId: async () => null,
                 setSkillState,
+                deleteSkill: jest.fn(),
               },
             }
           : undefined,
@@ -408,11 +411,11 @@ describe('site skill activate through the tool-execute handler', () => {
         reject,
       } as ToolExecuteBatchRequest);
     });
-    return { result, request, upsert, setSkillState };
+    return { result, request, upsert, setSkillState, grantOwner };
   };
 
   it('copies the site skill for the signed-in person and turns it on, with no approval or code env', async () => {
-    const { result, upsert, setSkillState } = await run(true);
+    const { result, upsert, setSkillState, grantOwner } = await run(true);
     expect(result.status).toBe('success');
     expect(JSON.parse(result.content as string)).toMatchObject({
       ok: true,
@@ -422,6 +425,7 @@ describe('site skill activate through the tool-execute handler', () => {
       expect.objectContaining({ authorId: 'u1', siteSkillId: 'u1~offers' }),
     );
     expect(setSkillState).toHaveBeenCalledWith('u1', 'copy-1', true, 200);
+    expect(grantOwner).toHaveBeenCalledWith({ req: expect.anything(), skillId: 'copy-1' });
   });
 
   it('returns an error result, without calling the site, when the copy store is not wired', async () => {
@@ -500,9 +504,14 @@ describe('site skill refresh on use through the tool-execute handler', () => {
     files: [{ path: 'SKILL.md', content: 'NEW body', binary: false }],
   };
 
-  const run = async (initial: StoredSkill, toolCall: ToolCallRequest) => {
+  const run = async (
+    initial: StoredSkill,
+    toolCall: ToolCallRequest | ToolCallRequest[],
+    reply: { status: number; data?: unknown } = { status: 200, data: newer },
+  ) => {
     let current = initial;
-    const request = jest.fn(async () => ({ status: 200, data: newer }));
+    const setSkillState = jest.fn(async () => ({ ok: true as const }));
+    const request = jest.fn(async () => reply);
     const upsert = jest.fn(async () => {
       current = { ...current, body: 'NEW body' };
       return { _id: current._id };
@@ -528,23 +537,25 @@ describe('site skill refresh on use through the tool-execute handler', () => {
           }),
         copy: {
           canViewSkill: async () => true,
+          grantOwner: async () => undefined,
           deps: {
             findSiteSkillCopy: async () => ({ _id: current._id }),
             upsertSiteSkillCopy: upsert,
             findFeedSkillBySiteId: async () => null,
-            setSkillState: async () => ({ ok: true as const }),
+            setSkillState,
+            deleteSkill: jest.fn(),
           },
         },
       },
     });
-    const [result] = await new Promise<ToolExecuteResult[]>((resolve, reject) => {
+    const results = await new Promise<ToolExecuteResult[]>((resolve, reject) => {
       handler.handle('on_tool_execute', {
-        toolCalls: [toolCall],
+        toolCalls: Array.isArray(toolCall) ? toolCall : [toolCall],
         resolve,
         reject,
       } as ToolExecuteBatchRequest);
     });
-    return { result, request, upsert };
+    return { result: results[0], results, request, upsert, setSkillState };
   };
   const skillCall: ToolCallRequest = { id: 't1', name: 'skill', args: { skillName: 'offers' } };
   const readCall: ToolCallRequest = {
@@ -564,6 +575,32 @@ describe('site skill refresh on use through the tool-execute handler', () => {
     const { result, upsert } = await run(stored(), readCall);
     expect(upsert).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(result)).toContain('NEW body');
+  });
+
+  // wrong version caught: ten read_file calls making ten site fetches
+  it('checks the site once for several read_file calls in one run', async () => {
+    const { results, request } = await run(stored(), [readCall, { ...readCall, id: 't4' }]);
+    expect(results).toHaveLength(2);
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  // wrong version caught: serving a copy the site revoked
+  it.each([404, 403])(
+    'refuses the skill and turns it off when the site answers %i',
+    async (status) => {
+      const { result, setSkillState, request } = await run(stored(), skillCall, { status });
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(setSkillState).toHaveBeenCalledWith('u1', 'copy-1', false, expect.any(Number));
+      expect(result.status).toBe('error');
+      expect(result.errorMessage).toContain('no longer available');
+      expect(JSON.stringify(result)).not.toContain('OLD body');
+    },
+  );
+
+  it('keeps serving the stored copy when the site answers 503', async () => {
+    const { result, setSkillState } = await run(stored(), skillCall, { status: 503 });
+    expect(setSkillState).not.toHaveBeenCalled();
+    expect(JSON.stringify(result)).toContain('OLD body');
   });
 
   it.each([

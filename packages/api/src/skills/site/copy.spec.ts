@@ -1,7 +1,12 @@
 import mongoose, { Types } from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
-import { AUTH_USER_DOC_BY_ID_PREFIX } from 'librechat-data-provider';
 import { createMethods, createModels } from '@librechat/data-schemas';
+import {
+  ResourceType,
+  PrincipalType,
+  PermissionBits,
+  AUTH_USER_DOC_BY_ID_PREFIX,
+} from 'librechat-data-provider';
 import type { AllMethods } from '@librechat/data-schemas';
 import type { SiteSkillCopyDeps } from './copy';
 import { activateSiteSkill, refreshSiteSkillCopy } from './copy';
@@ -68,6 +73,17 @@ function setup(read: { status: number; data?: unknown }, canView = true) {
     upsertSiteSkillCopy: methods.upsertSiteSkillCopy,
     findFeedSkillBySiteId: methods.findFeedSkillBySiteId,
     setSkillState: methods.setSkillState,
+    grantOwner: jest.fn(async (skillId: string) =>
+      methods.grantPermission(
+        PrincipalType.USER,
+        userId,
+        ResourceType.SKILL,
+        new Types.ObjectId(skillId),
+        PermissionBits.VIEW,
+        userId,
+      ),
+    ),
+    deleteSkill: methods.deleteSkill,
   };
   const run = async (args: unknown = { id: 'u1~offers', name: 'offers', on: true }) =>
     JSON.parse(
@@ -100,6 +116,28 @@ describe('activateSiteSkill', () => {
     expect(result).toMatchObject({ ok: true, skill: { id: 'u1~offers', name: 'offers' } });
     expect(await states()).toEqual({ [String(copy._id)]: true });
     expect(cache.delete).toHaveBeenCalledWith(`${AUTH_USER_DOC_BY_ID_PREFIX}:${userId}`);
+  });
+
+  // wrong version caught: a copy nobody owns is outside the ACL lookup, so it never loads
+  it('grants the person access to the copy so the run can resolve it', async () => {
+    const { run, deps } = setup({ status: 200, data: site() });
+    await run();
+    const [copy] = await copies();
+    expect(deps.grantOwner).toHaveBeenCalledWith(String(copy._id));
+    const accessible = await methods.findAccessibleResources(
+      [{ principalType: PrincipalType.USER, principalId: userId }],
+      ResourceType.SKILL,
+      PermissionBits.VIEW,
+    );
+    expect(accessible.map(String)).toContain(String(copy._id));
+  });
+
+  // wrong version caught: a failed grant leaving an unreachable copy behind
+  it('removes a new copy and rethrows when the owner grant fails', async () => {
+    const { run, deps } = setup({ status: 200, data: site() });
+    (deps.grantOwner as jest.Mock).mockRejectedValueOnce(new Error('acl down'));
+    await expect(run()).rejects.toThrow('acl down');
+    expect(await copies()).toHaveLength(0);
   });
 
   // wrong version caught: insert-per-call
@@ -307,6 +345,7 @@ describe('refreshSiteSkillCopy', () => {
     const { client, deps } = setup(read);
     return refreshSiteSkillCopy({ skill, client, userId: userId.toString(), deps });
   };
+  const skillState = async (skill: { _id: Types.ObjectId }) => (await states())[String(skill._id)];
   const newer = site({
     updatedAt: '2026-12-02T00:00:00Z',
     files: [{ path: 'SKILL.md', content: '---\nname: offers\n---\nNew body\n', binary: false }],
@@ -315,33 +354,50 @@ describe('refreshSiteSkillCopy', () => {
   // wrong version caught: use-time refresh that never rewrites
   it('rewrites the copy when the site moved on (FR-15)', async () => {
     const skill = await stored();
-    expect(await refresh({ status: 200, data: newer }, skill)).toBe(true);
+    expect(await refresh({ status: 200, data: newer }, skill)).toBe('rewritten');
     expect((await load()).body).toContain('New body');
   });
 
   it('leaves the copy alone when the site timestamp is unchanged', async () => {
     const skill = await stored();
-    expect(await refresh({ status: 200, data: site() }, skill)).toBe(false);
+    expect(await refresh({ status: 200, data: site() }, skill)).toBe('current');
     expect((await load()).body).toContain('Body');
   });
 
   // wrong version caught: a site outage failing the run
   it('falls back to the stored copy when the site errors', async () => {
     const skill = await stored();
-    expect(await refresh({ status: 503 }, skill)).toBe(false);
+    expect(await refresh({ status: 503 }, skill)).toBe('current');
     expect((await load()).body).toContain('Body');
+  });
+
+  // wrong version caught: serving a copy of a skill the site no longer lets the person read
+  it.each([404, 403])(
+    'turns the copy off and reports it gone when the site answers %i',
+    async (status) => {
+      const skill = await stored();
+      expect(await skillState(skill)).toBe(true);
+      expect(await refresh({ status }, skill)).toBe('gone');
+      expect(await skillState(skill)).toBe(false);
+    },
+  );
+
+  it('keeps the copy on and in use when the site answers 503', async () => {
+    const skill = await stored();
+    expect(await refresh({ status: 503 }, skill)).toBe('current');
+    expect(await skillState(skill)).toBe(true);
   });
 
   it('never refreshes a feed-mirrored skill', async () => {
     const skill = { ...(await stored()), source: 'github' };
-    expect(await refresh({ status: 200, data: newer }, skill)).toBe(false);
+    expect(await refresh({ status: 200, data: newer }, skill)).toBe('current');
     expect((await load()).body).toContain('Body');
   });
 
   // wrong version caught: rewriting a same-site-id copy that belongs to a different skill row
   it('leaves a skill that is not the own copy alone', async () => {
     const skill = { ...(await stored()), _id: new Types.ObjectId() };
-    expect(await refresh({ status: 200, data: newer }, skill)).toBe(false);
+    expect(await refresh({ status: 200, data: newer }, skill)).toBe('current');
     expect((await load()).body).toContain('Body');
   });
 
@@ -355,7 +411,9 @@ describe('refreshSiteSkillCopy', () => {
       author: userId,
       authorName: 'Una',
     });
-    expect(await refresh({ status: 200, data: { ...newer, name: 'renamed' } }, skill)).toBe(false);
+    expect(await refresh({ status: 200, data: { ...newer, name: 'renamed' } }, skill)).toBe(
+      'current',
+    );
     expect((await load()).body).toContain('Body');
   });
 });

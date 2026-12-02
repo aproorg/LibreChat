@@ -225,6 +225,20 @@ describe('skillDeps site skills', () => {
     expect(tokens).toHaveBeenCalledWith({ forceRefresh: true });
   });
 
+  it('grants the copy owner through the same call shape as a chat-made skill', async () => {
+    const { copy } = getSkillToolDeps().siteSkills;
+    await copy.grantOwner({ req: { user: { id: 'u1' } }, skillId: 'skill-1' });
+
+    expect(require('~/server/services/PermissionService').grantPermission).toHaveBeenCalledWith({
+      principalType: 'USER',
+      principalId: 'u1',
+      resourceType: 'SKILL',
+      resourceId: 'skill-1',
+      accessRoleId: 'SKILL_OWNER',
+      grantedBy: 'u1',
+    });
+  });
+
   it('has no id token when the session cannot supply one', async () => {
     mockCreateOpenIDSessionTokenProvider.mockReturnValue(jest.fn().mockResolvedValue(null));
 

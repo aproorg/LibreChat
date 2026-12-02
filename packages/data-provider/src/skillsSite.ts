@@ -28,7 +28,6 @@ export const SITE_SKILL_CODE_TOOLS: readonly SiteSkillToolName[] = [
 
 export const SITE_SKILL_SEARCH_MAX_QUERY = 200;
 export const SITE_SKILL_SHARE_MAX_GROUPS = 50;
-export const SITE_SKILL_DESCRIPTION_MAX = 1024;
 
 /** The site name travels with the id so the server can refuse a mismatch. */
 const existingSkill = { id: z.string().min(1), name: z.string().min(1) };

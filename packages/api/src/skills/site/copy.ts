@@ -2,6 +2,7 @@ import { SITE_SKILL_TOOLS, siteSkillArgs } from 'librechat-data-provider';
 import type { SiteSkillRead } from './contracts';
 import type { SiteSkillClient } from './tools';
 import { MAX_SKILL_STATES } from '~/skills/skillStates';
+import { deleteSkillWithRetry } from '~/skills/cleanup';
 import { failure, listed } from './tools';
 
 type Id = { toString(): string };
@@ -21,6 +22,10 @@ export interface SiteSkillCopyDeps {
     updatedAt: string;
   }) => Promise<{ _id: Id }>;
   findFeedSkillBySiteId: (siteSkillId: string) => Promise<{ _id: Id } | null>;
+  /** Grants the person SKILL_OWNER on the copy; run-time lookup is ACL based. Idempotent. */
+  grantOwner: (skillId: string) => Promise<unknown>;
+  /** Removes a copy whose owner grant failed, so no unreachable row is left behind. */
+  deleteSkill: Parameters<typeof deleteSkillWithRetry>[0];
   /**
    * Sets one skill-state key without rewriting the map, drops the auth user document cache, and
    * answers `skill_states_full` when a new key would pass `maxEntries` and `user_not_found` when
@@ -94,6 +99,7 @@ export async function activateSiteSkill({
     } else {
       try {
         skillId = (await upsertCopy(deps, userId, site))._id.toString();
+        await grantCopyOwner(deps, skillId, copy == null);
       } catch (err) {
         if (isDuplicateKey(err)) return JSON.stringify(failure('name_taken_chat'));
         throw err;
@@ -105,6 +111,20 @@ export async function activateSiteSkill({
     return JSON.stringify(failure('skill_states_full'));
   }
   return JSON.stringify({ ok: true, skill: { ...listed(siteUrl, site), active: true } });
+}
+
+/** A grant that fails on a brand-new copy deletes it again; an existing copy keeps its earlier grant. */
+async function grantCopyOwner(
+  deps: Pick<SiteSkillCopyDeps, 'grantOwner' | 'deleteSkill'>,
+  skillId: string,
+  isNew: boolean,
+): Promise<void> {
+  try {
+    await deps.grantOwner(skillId);
+  } catch (err) {
+    if (isNew) await deleteSkillWithRetry(deps.deleteSkill, skillId).catch(() => undefined);
+    throw err;
+  }
 }
 
 const upsertCopy = (
@@ -149,10 +169,13 @@ async function turnOff({
   return JSON.stringify({ ok: true, skill: { id, name, active: false } });
 }
 
+export type SiteSkillRefresh = 'rewritten' | 'current' | 'gone';
+
 /**
- * Rewrites a turned-on site copy when the site's `updatedAt` moved, so a run uses current files.
- * Answers true when the copy was rewritten. An unreachable site or a name now taken leaves the
- * stored copy in use; feed-mirrored skills (source 'github') are never touched here.
+ * Rewrites a turned-on site copy when the site's `updatedAt` moved, so a run uses current files
+ * ('rewritten'). When the site answers not_found or not_allowed the skill is turned off for the
+ * person and 'gone' tells the caller to refuse it. Any other failure, or a name now taken, leaves
+ * the stored copy in use ('current'); feed-mirrored skills (source 'github') are never touched here.
  */
 export async function refreshSiteSkillCopy({
   skill,
@@ -163,19 +186,24 @@ export async function refreshSiteSkillCopy({
   skill: { _id: Id; source?: string; sourceMetadata?: Record<string, unknown> };
   client: SiteSkillClient;
   userId: string;
-  deps: Pick<SiteSkillCopyDeps, 'findSiteSkillCopy' | 'upsertSiteSkillCopy'>;
-}): Promise<boolean> {
+  deps: Pick<SiteSkillCopyDeps, 'findSiteSkillCopy' | 'upsertSiteSkillCopy' | 'setSkillState'>;
+}): Promise<SiteSkillRefresh> {
   const siteSkillId = skill.sourceMetadata?.siteSkillId;
-  if (skill.source !== 'site' || typeof siteSkillId !== 'string') return false;
+  if (skill.source !== 'site' || typeof siteSkillId !== 'string') return 'current';
   const found = await client.read(siteSkillId);
-  if (!found.ok || found.value.updatedAt === skill.sourceMetadata?.siteUpdatedAt) return false;
+  if (!found.ok) {
+    if (found.error.code !== 'not_found' && found.error.code !== 'not_allowed') return 'current';
+    await setState(deps, userId, skill._id.toString(), false);
+    return 'gone';
+  }
+  if (found.value.updatedAt === skill.sourceMetadata?.siteUpdatedAt) return 'current';
   const own = await deps.findSiteSkillCopy({ authorId: userId, siteSkillId });
-  if (own?._id.toString() !== skill._id.toString()) return false;
+  if (own?._id.toString() !== skill._id.toString()) return 'current';
   try {
     await upsertCopy(deps, userId, found.value);
   } catch (err) {
-    if (isDuplicateKey(err)) return false;
+    if (isDuplicateKey(err)) return 'current';
     throw err;
   }
-  return true;
+  return 'rewritten';
 }

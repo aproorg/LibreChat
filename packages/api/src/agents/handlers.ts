@@ -53,7 +53,12 @@ import type {
   BackgroundToolWakeupRegistration,
   PendingBackgroundCompletionControls,
 } from './backgroundCompletion';
-import type { SiteSkillClient, SiteSkillCopyDeps, SiteSkillReadToolName } from '~/skills/site';
+import type {
+  SiteSkillClient,
+  SiteSkillCopyDeps,
+  SiteSkillRefresh,
+  SiteSkillReadToolName,
+} from '~/skills/site';
 import type { SkillFileRecord, PrimeSkillFilesResult } from './skillFiles';
 import type { ArtifactDeliveryFailure } from '~/files/code';
 import type { BackgroundToolResultState } from './harvest';
@@ -455,7 +460,8 @@ export interface ToolExecuteOptions {
     getClient: (req: ServerRequest) => SiteSkillClient;
     /** Stores and turns on chat-side copies of site skills; absent means `skills_site_activate` cannot run. */
     copy?: {
-      deps: SiteSkillCopyDeps;
+      deps: Omit<SiteSkillCopyDeps, 'grantOwner'>;
+      grantOwner: (params: { req: ServerRequest; skillId: string }) => Promise<unknown>;
       canViewSkill: (params: { req: ServerRequest; skillId: string }) => Promise<boolean>;
     };
   };
@@ -2863,34 +2869,61 @@ async function handleSiteSkillActivateCall(
   if (!req?.user?.id || !siteSkills?.copy) {
     return errorResult(tc, 'The skills site is not configured.');
   }
-  const { deps, canViewSkill } = siteSkills.copy;
+  const { canViewSkill } = siteSkills.copy;
   const content = await activateSiteSkill({
     args: tc.args,
     client: siteSkills.getClient(req),
     siteUrl: siteSkills.siteUrl,
     userId: req.user.id,
     canView: (skillId) => canViewSkill({ req, skillId }),
-    deps,
+    deps: boundCopyDeps(siteSkills.copy, req),
   });
   return { toolCallId: tc.id, status: 'success', content };
 }
 
-/** Looks the skill up again after a site copy was rewritten from a newer site edit. */
+function boundCopyDeps(
+  copy: NonNullable<NonNullable<ToolExecuteOptions['siteSkills']>['copy']>,
+  req: ServerRequest,
+): SiteSkillCopyDeps {
+  return { ...copy.deps, grantOwner: (skillId) => copy.grantOwner({ req, skillId }) };
+}
+
+/** One site check per skill per run, so repeated read_file calls make one site fetch. */
+const siteRefreshes = new WeakMap<ToolExecuteOptions, Map<string, Promise<SiteSkillRefresh>>>();
+
+const SITE_SKILL_GONE =
+  'This skill is no longer available on the skills site, so it was turned off.';
+
+/**
+ * Looks the skill up again after a site copy was rewritten from a newer site edit; `gone` is set
+ * when the site no longer lets the person read it.
+ */
 async function refreshedSiteSkill<S extends { _id: unknown; source?: string } | null | undefined>(
   skill: S,
   lookup: () => Promise<S>,
   options: ToolExecuteOptions,
   req: ServerRequest | undefined,
-): Promise<S> {
+): Promise<{ skill: S; gone: boolean }> {
   const siteCopy = options.siteSkills?.copy;
-  if (!skill || skill.source !== 'site' || !siteCopy || !req?.user?.id) return skill;
-  const rewritten = await refreshSiteSkillCopy({
-    skill: skill as Parameters<typeof refreshSiteSkillCopy>[0]['skill'],
-    client: options.siteSkills!.getClient(req),
-    userId: req.user.id,
-    deps: siteCopy.deps,
-  });
-  return rewritten ? lookup() : skill;
+  if (!skill || skill.source !== 'site' || !siteCopy || !req?.user?.id) {
+    return { skill, gone: false };
+  }
+  let runRefreshes = siteRefreshes.get(options);
+  if (!runRefreshes) siteRefreshes.set(options, (runRefreshes = new Map()));
+  const key = String(skill._id);
+  let outcome = runRefreshes.get(key);
+  if (!outcome) {
+    outcome = refreshSiteSkillCopy({
+      skill: skill as Parameters<typeof refreshSiteSkillCopy>[0]['skill'],
+      client: options.siteSkills!.getClient(req),
+      userId: req.user.id,
+      deps: siteCopy.deps,
+    });
+    runRefreshes.set(key, outcome);
+    outcome.catch(() => runRefreshes.delete(key));
+  }
+  const result = await outcome;
+  return { skill: result === 'rewritten' ? await lookup() : skill, gone: result === 'gone' };
 }
 
 async function handleSiteSkillManageCall(
@@ -5203,7 +5236,9 @@ async function handleReadFileCall(
   const lookupOptions: { preferUserInvocable?: boolean; preferModelInvocable?: boolean } =
     primedIdString ? {} : { preferModelInvocable: true };
   const lookup = () => getSkillByName(skillName, lookupAccessibleIds, lookupOptions);
-  let skill = await refreshedSiteSkill(await lookup(), lookup, options, req);
+  const refreshed = await refreshedSiteSkill(await lookup(), lookup, options, req);
+  if (refreshed.gone) return errorResult(tc, SITE_SKILL_GONE);
+  let skill = refreshed.skill;
   if (!skill) {
     skill = await recoverAuthorSkill();
     if (!skill) {
@@ -5559,7 +5594,9 @@ async function handleSkillToolCall(
       lookupAccessibleIds,
       authoredIdString ? {} : { preferModelInvocable: true },
     );
-  const skill = await refreshedSiteSkill(await lookup(), lookup, options, req);
+  const refreshed = await refreshedSiteSkill(await lookup(), lookup, options, req);
+  if (refreshed.gone) return errorResult(tc, SITE_SKILL_GONE);
+  const skill = refreshed.skill;
 
   if (!skill) {
     return {

@@ -393,6 +393,7 @@ const skillToolDeps = {
         siteUrl: skillsSiteConfig.siteUrl,
         getClient: getSiteSkillClient,
         copy: {
+          grantOwner: grantSkillOwner,
           canViewSkill: ({ req, skillId }) =>
             checkPermission({
               userId: req.user.id,
@@ -406,6 +407,7 @@ const skillToolDeps = {
             upsertSiteSkillCopy: db.upsertSiteSkillCopy,
             findFeedSkillBySiteId: db.findFeedSkillBySiteId,
             setSkillState: db.setSkillState,
+            deleteSkill: db.deleteSkill,
           },
         },
       }
