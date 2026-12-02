@@ -4,6 +4,7 @@ import type { Agent } from 'librechat-data-provider';
 import {
   readSkillsSiteConfig,
   handleSiteSkillSave,
+  handleSiteSkillUpdate,
   handleSiteSkillToolCall,
   getSiteSkillToolDefinitions,
 } from './tools';
@@ -345,7 +346,7 @@ describe('handleSiteSkillSave', () => {
     );
     expect(out.ok).toBe(false);
     expect(out.code).toBe('name_taken_own');
-    expect(out.hint).toEqual(expect.any(String));
+    expect(out.hint).toBe('The person already has a skill with this name.');
   });
 
   it("says name_taken_other when the 409 is not on one of the person's skills", async () => {
@@ -416,7 +417,104 @@ describe('handleSiteSkillSave', () => {
 
   it('is a code-session tool, and search and read are not', () => {
     expect(isCodeSessionToolName('skills_site_save')).toBe(true);
+    expect(isCodeSessionToolName('skills_site_update')).toBe(true);
     expect(isCodeSessionToolName('skills_site_search')).toBe(false);
     expect(isCodeSessionToolName('skills_site_read')).toBe(false);
+  });
+});
+
+describe('handleSiteSkillUpdate', () => {
+  const b64 = (s: string) => Buffer.from(s, 'utf8').toString('base64');
+  const SKILL_MD = '---\nname: offers\ndescription: Use for offers\n---\nNew body\n';
+  const sandbox = () =>
+    jest.fn(async (code: string) => ({
+      stdout: code.includes('PATHS =')
+        ? JSON.stringify({ files: [['SKILL.md', b64(SKILL_MD)]] })
+        : JSON.stringify({ files: [['SKILL.md', Buffer.byteLength(SKILL_MD)]] }),
+      stderr: '',
+    }));
+  const current = skill({ files: [{ path: 'SKILL.md', content: 'old', binary: false }] });
+  const args = { id: 'u1~offers', name: 'offers', folder: '/mnt/data/offers' };
+
+  const update = async (
+    input: unknown,
+    responses: Array<{ status: number; data?: unknown }>,
+    exec: (code: string) => Promise<{ stdout: string; stderr: string } | null> = sandbox(),
+  ) => {
+    const { request } = setup(responses);
+    const client = createSkillsSiteClient({
+      apiUrl: 'https://api.example.test',
+      getIdToken: async () => TOKEN,
+      http: { request } as never,
+    });
+    const out = JSON.parse(
+      await handleSiteSkillUpdate({ args: input, client, siteUrl: SITE, exec }),
+    );
+    return { out, request };
+  };
+
+  it('reads the skill, then PUTs the folder files, and answers with the skill and its link', async () => {
+    const { out, request } = await update(args, [ok(current), ok(current)]);
+    expect(request).toHaveBeenCalledTimes(2);
+    const [, [put]] = request.mock.calls as unknown as [
+      unknown,
+      [{ method: string; url: string; data: unknown }],
+    ];
+    expect(put.method).toBe('PUT');
+    expect(put.url).toBe(`https://api.example.test/skills/${encodeURIComponent('u1~offers')}`);
+    expect(put.data).toEqual({
+      files: [{ path: 'SKILL.md', content: SKILL_MD, binary: false }],
+      cause: 'save',
+    });
+    expect(out).toEqual({
+      ok: true,
+      skill: {
+        id: 'u1~offers',
+        name: 'offers',
+        description: 'Use for offers',
+        ownerDisplayName: 'Una',
+        sharing: { level: 'private' },
+        url: `https://skills.example.test/#/skill/${encodeURIComponent('u1~offers')}`,
+      },
+    });
+  });
+
+  // catches skipping the name check: the id alone would then be trusted
+  it("answers name_mismatch and writes nothing when the name is not the id's", async () => {
+    const exec = sandbox();
+    const { out, request } = await update({ ...args, name: 'other' }, [ok(current)], exec);
+    expect(out.code).toBe('name_mismatch');
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(exec).not.toHaveBeenCalled();
+  });
+
+  it.each([[{}], [{ id: 'u1~offers', name: 'offers' }], [{ ...args, folder: '' }], [undefined]])(
+    'answers bad_request for arguments %j without any call',
+    async (input) => {
+      const exec = sandbox();
+      const { out, request } = await update(input, [], exec);
+      expect(out.code).toBe('bad_request');
+      expect(request).not.toHaveBeenCalled();
+      expect(exec).not.toHaveBeenCalled();
+    },
+  );
+
+  it('answers not_found when the skill is gone, without reading the folder', async () => {
+    const exec = sandbox();
+    const { out, request } = await update(args, [{ status: 404 }], exec);
+    expect(out.code).toBe('not_found');
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(exec).not.toHaveBeenCalled();
+  });
+
+  it('answers folder_unreadable and does not PUT when the folder cannot be read', async () => {
+    const { out, request } = await update(args, [ok(current)], async () => null);
+    expect(out.code).toBe('folder_unreadable');
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes the site refusal of the PUT on', async () => {
+    const { out } = await update(args, [ok(current), { status: 403 }]);
+    expect(out).toMatchObject({ ok: false, code: 'not_allowed' });
   });
 });

@@ -2756,3 +2756,40 @@ describe('injectSkillCatalog save tool gate', () => {
     },
   );
 });
+
+describe('injectSkillCatalog update tool gate', () => {
+  const run = async (codeEnvAvailable?: boolean, siteSkillUpdateAvailable?: boolean) => {
+    const toolRegistry = new Map();
+    const result = await injectSkillCatalog({
+      agent: { id: 'a', instructions: '' } as never,
+      toolDefinitions: undefined,
+      toolRegistry: toolRegistry as never,
+      accessibleSkillIds: [new Types.ObjectId()],
+      contextWindowTokens: 200_000,
+      listSkillsByAccess: jest.fn(async () => ({ skills: [], has_more: false, after: null })),
+      siteSkillsAvailable: true,
+      codeEnvAvailable,
+      siteSkillUpdateAvailable,
+    });
+    return { result, toolRegistry };
+  };
+
+  it('offers skills_site_update when code execution and tool approval are both on', async () => {
+    const { result, toolRegistry } = await run(true, true);
+    expect(result.toolDefinitions?.map((d) => d.name)).toContain('skills_site_update');
+    expect(toolRegistry.has('skills_site_update')).toBe(true);
+    expect(result.toolNames).toContain('skills_site_update');
+  });
+
+  it.each([
+    ['tool approval is off', true, false],
+    ['tool approval is unset', true, undefined],
+    ['code execution is off', false, true],
+    ['code execution is unset', undefined, true],
+  ])('does not offer skills_site_update when %s', async (_label, code, approval) => {
+    const { result, toolRegistry } = await run(code, approval);
+    expect(result.toolDefinitions?.map((d) => d.name)).not.toContain('skills_site_update');
+    expect(toolRegistry.has('skills_site_update')).toBe(false);
+    expect(result.toolNames).not.toContain('skills_site_update');
+  });
+});

@@ -120,6 +120,12 @@ import {
   isContentFilterError,
 } from '~/middleware/contentFilter';
 import {
+  isSiteSkillReadTool,
+  handleSiteSkillToolCall,
+  handleSiteSkillSave,
+  handleSiteSkillUpdate,
+} from '~/skills/site';
+import {
   WorkspaceToolHttpError,
   WORKSPACE_EDIT_MAX_COUNT,
   WORKSPACE_WRITE_MAX_BYTES,
@@ -134,7 +140,6 @@ import {
   stripIntentLabelsFromToolDefinitions,
   INTENT_ARG,
 } from './intent';
-import { isSiteSkillReadTool, handleSiteSkillToolCall, handleSiteSkillSave } from '~/skills/site';
 import { buildSkillPrimeMessage, isSkillFilePath, SKILL_FILE_PREFIX } from './skills';
 import { resolveCallerCapabilityProjectionSnapshot } from './callerCapabilities';
 import { formatEditConflict, parseEditConflict } from '~/code/edits';
@@ -731,12 +736,7 @@ export interface ToolExecuteOptions {
     | { tooLarge: true; reason?: 'size' | 'round_trips'; bytes: number; inlineCeiling?: number }
     | null
   >;
-  /**
-   * Writes a UTF-8 text file into the code-execution sandbox via the
-   * sandbox `/exec` endpoint. Mirrors `readSandboxFile` session forwarding
-   * so host-side file-authoring tools can operate in the same sandbox
-   * session as `bash_tool` / `read_file`.
-   */
+  /** Runs one command in the code sandbox and returns its output; null when the code API is unset. */
   execSandboxCommand?: (params: {
     code: string;
     session_id?: string;
@@ -747,6 +747,12 @@ export interface ToolExecuteOptions {
     executionProfile?: CodeExecutionContext['executionProfile'];
     req?: ServerRequest;
   }) => Promise<{ stdout: string; stderr: string } | null>;
+  /**
+   * Writes a UTF-8 text file into the code-execution sandbox via the
+   * sandbox `/exec` endpoint. Mirrors `readSandboxFile` session forwarding
+   * so host-side file-authoring tools can operate in the same sandbox
+   * session as `bash_tool` / `read_file`.
+   */
   writeSandboxFile?: (params: {
     file_path: string;
     content: string;
@@ -2826,8 +2832,9 @@ async function handleSiteSkillCall(
   return { toolCallId: tc.id, status: 'success', content };
 }
 
-async function handleSiteSkillSaveCall(
+async function handleSiteSkillCodeCall(
   tc: ToolCallRequest,
+  handle: typeof handleSiteSkillSave,
   mergedConfigurable: Record<string, unknown> | undefined,
   options: ToolExecuteOptions,
   req: ServerRequest | undefined,
@@ -2837,9 +2844,12 @@ async function handleSiteSkillSaveCall(
   if (!req || !siteSkills || !execSandboxCommand) {
     return errorResult(tc, 'The skills site is not configured.');
   }
+  if (mergedConfigurable?.codeEnvAvailable !== true) {
+    return errorResult(tc, `${tc.name} requires code execution.`);
+  }
   const ctx = sandboxSessionContext(tc, sandboxContext);
   const codeParams = codeExecutionRequestParams(getCodeExecutionContext(mergedConfigurable ?? {}));
-  const content = await handleSiteSkillSave({
+  const content = await handle({
     args: tc.args,
     client: siteSkills.getClient(req),
     siteUrl: siteSkills.siteUrl,
@@ -7419,6 +7429,7 @@ export function createToolExecuteHandler(options: ToolExecuteOptions): EventHand
                     tc.name === Constants.READ_FILE ||
                     isSiteSkillReadTool(tc.name) ||
                     tc.name === SITE_SKILL_TOOLS.save ||
+                    tc.name === SITE_SKILL_TOOLS.update ||
                     tc.name === SEARCH_WORKSPACE_TOOL_NAME ||
                     tc.name === LIST_WORKSPACE_FILES_TOOL_NAME ||
                     isFileAuthoringCall
@@ -7453,9 +7464,15 @@ export function createToolExecuteHandler(options: ToolExecuteOptions): EventHand
                         );
                       } else if (isSiteSkillReadTool(tc.name)) {
                         handlerResult = await handleSiteSkillCall(tc, tc.name, options, req);
-                      } else if (tc.name === SITE_SKILL_TOOLS.save) {
-                        handlerResult = await handleSiteSkillSaveCall(
+                      } else if (
+                        tc.name === SITE_SKILL_TOOLS.save ||
+                        tc.name === SITE_SKILL_TOOLS.update
+                      ) {
+                        handlerResult = await handleSiteSkillCodeCall(
                           tc,
+                          tc.name === SITE_SKILL_TOOLS.save
+                            ? handleSiteSkillSave
+                            : handleSiteSkillUpdate,
                           mergedConfigurable,
                           options,
                           req,

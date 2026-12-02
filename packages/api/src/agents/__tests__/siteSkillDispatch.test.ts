@@ -141,7 +141,7 @@ describe('site skill save through the tool-execute handler', () => {
     );
     const loadTools: ToolExecuteOptions['loadTools'] = jest.fn(async () => ({
       loadedTools: [] as never[],
-      configurable: { req: una },
+      configurable: { req: una, codeEnvAvailable: true },
     }));
     const handler = createToolExecuteHandler({
       loadTools,
@@ -177,6 +177,74 @@ describe('site skill save through the tool-execute handler', () => {
         req: una,
       });
     }
+  });
+
+  const wired = (configurable: Record<string, unknown>, exec: jest.Mock, request: jest.Mock) =>
+    createToolExecuteHandler({
+      loadTools: jest.fn(async () => ({ loadedTools: [] as never[], configurable })),
+      execSandboxCommand: exec,
+      siteSkills: {
+        siteUrl: SITE,
+        getClient: () =>
+          createSkillsSiteClient({
+            apiUrl: API,
+            http: { request } as never,
+            getIdToken: async () => 'id-token-una',
+          }),
+      },
+    });
+  const dispatch = (handler: ReturnType<typeof wired>, toolCalls: unknown[]) =>
+    new Promise<ToolExecuteResult[]>((resolve, reject) => {
+      handler.handle('on_tool_execute', { toolCalls, resolve, reject } as ToolExecuteBatchRequest);
+    });
+  const updateArgs = { id: 'u1~offers', name: 'offers', folder: '/mnt/data/offers' };
+
+  it.each([
+    ['save', 'skills_site_save', { folder: '/mnt/data/offers' }],
+    ['update', 'skills_site_update', updateArgs],
+  ])(
+    'refuses %s without code execution, touching neither sandbox nor site',
+    async (_l, name, args) => {
+      const exec = sandbox();
+      const request = jest.fn();
+      const handler = wired({ req: person('u1'), codeEnvAvailable: false }, exec, request);
+      const [result] = await dispatch(handler, [{ id: 'x1', name, args }]);
+      expect(result.status).toBe('error');
+      expect(exec).not.toHaveBeenCalled();
+      expect(request).not.toHaveBeenCalled();
+    },
+  );
+
+  it("sends an approved update as PUT /skills/{id} with the person's token and the folder's files", async () => {
+    const exec = sandbox();
+    const full = { ...summary, files: [{ path: 'SKILL.md', content: 'old', binary: false }] };
+    const request = jest.fn(
+      async (_config: { method: string; url: string; headers: { Authorization: string } }) => ({
+        status: 200,
+        data: full,
+      }),
+    );
+    const handler = wired({ req: person('u1'), codeEnvAvailable: true }, exec, request);
+    const [result] = await dispatch(handler, [
+      {
+        id: 'u1',
+        name: 'skills_site_update',
+        args: updateArgs,
+        codeSessionContext: { session_id: 'run-session-7', files: [] },
+      },
+    ]);
+
+    expect(JSON.parse(result.content as string)).toMatchObject({
+      ok: true,
+      skill: { id: 'u1~offers', name: 'offers' },
+    });
+    const puts = request.mock.calls.filter(([c]) => c.method === 'PUT');
+    expect(puts).toHaveLength(1);
+    expect(puts[0][0].url).toBe(`${API}/skills/${encodeURIComponent('u1~offers')}`);
+    expect(puts[0][0].headers.Authorization).toBe('Bearer id-token-una');
+    expect((puts[0][0] as unknown as { data: unknown }).data).toMatchObject({
+      files: [{ path: 'SKILL.md', content: SKILL_MD, binary: false }],
+    });
   });
 
   it('returns an error result when the sandbox exec is not wired', async () => {

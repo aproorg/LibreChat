@@ -1,5 +1,14 @@
+import { executeHooks } from '@librechat/agents';
 import { SITE_SKILL_APPROVAL_TOOLS, SITE_SKILL_TOOLS } from 'librechat-data-provider';
-import { SITE_SKILL_APPROVAL_MATCHER, createSiteSkillApprovalHook } from './siteSkills';
+import type { TToolApprovalPolicy } from 'librechat-data-provider';
+import type { HookRegistry } from '@librechat/agents';
+import {
+  SITE_SKILL_APPROVAL_MATCHER,
+  createSiteSkillApprovalHook,
+  registerSiteSkillApprovalHook,
+} from './siteSkills';
+import { clearToolApprovalHooks } from './hooks';
+import { buildHITLRunWiring } from './runtime';
 
 const signal = new AbortController().signal;
 const run = (toolName: string) => createSiteSkillApprovalHook()({ toolName } as never, signal);
@@ -65,5 +74,49 @@ describe('site skill approval hook', () => {
     for (const name of ['skills_site_updates', 'xskills_site_share', 'skills_site_save']) {
       expect(re.test(name)).toBe(false);
     }
+  });
+});
+
+describe('registered site skill approval hook in a run', () => {
+  afterEach(clearToolApprovalHooks);
+
+  const decide = async (policy: TToolApprovalPolicy, toolName: string) => {
+    const wiring = buildHITLRunWiring(policy);
+    const result = await executeHooks({
+      registry: wiring?.hooks as HookRegistry,
+      matchQuery: toolName,
+      input: {
+        hook_event_name: 'PreToolUse',
+        runId: 'run-site-skills',
+        toolName,
+        toolInput: {},
+        toolUseId: 'tool-1',
+      },
+    });
+    return result.decision;
+  };
+
+  // catches a hook that is built but never registered: allow-all would then let the update through
+  test.each<[string, TToolApprovalPolicy]>([
+    ['allow-all', { enabled: true, mode: 'default', allow: ['*'] }],
+    ['bypass', { enabled: true, mode: 'bypass' }],
+    ['bypass with allow-all', { enabled: true, mode: 'bypass', allow: ['*'] }],
+  ])('asks for skills_site_update under %s', async (_label, policy) => {
+    registerSiteSkillApprovalHook();
+    await expect(decide(policy, 'skills_site_update')).resolves.toBe('ask');
+  });
+
+  // control: proves the ask above comes from the hook, not from the policy
+  test('allow-all lets the update through without the registered hook', async () => {
+    await expect(
+      decide({ enabled: true, mode: 'default', allow: ['*'] }, 'skills_site_update'),
+    ).resolves.toBe('allow');
+  });
+
+  test('does not ask for a site read under allow-all', async () => {
+    registerSiteSkillApprovalHook();
+    await expect(
+      decide({ enabled: true, mode: 'default', allow: ['*'] }, 'skills_site_read'),
+    ).resolves.toBe('allow');
   });
 });

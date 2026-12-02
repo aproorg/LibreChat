@@ -10,8 +10,12 @@ import type {
 import type { LCToolRegistry, LCTool, InjectedMessage } from '@librechat/agents';
 import type { BaseMessage } from '@librechat/agents/langchain/messages';
 import type { Types } from 'mongoose';
+import {
+  getSiteSkillToolDefinitions,
+  getSiteSkillSaveToolDefinition,
+  getSiteSkillUpdateToolDefinition,
+} from '~/skills/site';
 import { getSkillToolDefinition, isSkillToolAvailable, registerCodeExecutionTools } from './tools';
-import { getSiteSkillToolDefinitions, getSiteSkillSaveToolDefinition } from '~/skills/site';
 import { createSkillContentDigest } from './compatibility';
 import { logAxiosError } from '~/utils';
 
@@ -464,6 +468,8 @@ export interface InjectSkillCatalogParams {
   resolvedCatalog?: ResolvedSkillCatalog;
   /** When true, registers the skills-site search and read tools. */
   siteSkillsAvailable?: boolean;
+  /** Tool approval is on for this run, so the update tool can be offered behind its forced ask. */
+  siteSkillUpdateAvailable?: boolean;
 }
 
 export type SkillCatalogSummary = Awaited<
@@ -692,11 +698,15 @@ export async function injectSkillCatalog(
     resolvedCatalog,
     skillAuthoringAvailable = false,
     siteSkillsAvailable = false,
+    siteSkillUpdateAvailable = false,
   } = params;
   const siteSkillTools = siteSkillsAvailable
     ? [
         ...getSiteSkillToolDefinitions(),
         ...(codeEnvAvailable === true ? [getSiteSkillSaveToolDefinition()] : []),
+        ...(codeEnvAvailable === true && siteSkillUpdateAvailable
+          ? [getSiteSkillUpdateToolDefinition()]
+          : []),
       ]
     : [];
   const siteSkillToolNames = siteSkillTools.map((def) => def.name);

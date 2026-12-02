@@ -142,6 +142,7 @@ import { applyBackgroundToolCalls } from './background';
 import { applyTurnDelivery } from './files/delivery';
 import { generateArtifactsPrompt } from '~/prompts';
 import { getProviderConfig } from '~/endpoints';
+import { isHITLEnabled } from './hitl/policy';
 import { assertAgentAccess } from './access';
 import { primeResources } from './resources';
 
@@ -2465,6 +2466,9 @@ export async function initializeAgent(
       accessibleSkillIds: accessibleSkillIds ?? [],
       skillAuthoringAvailable,
       siteSkillsAvailable,
+      siteSkillUpdateAvailable: isHITLEnabled(
+        runtime.appConfig?.endpoints?.[EModelEndpoint.agents]?.toolApproval,
+      ),
       contextWindowTokens: Number(agentMaxContextTokens) || 200_000,
       listSkillsByAccess: db?.listSkillsByAccess,
       codeEnvAvailable: effectiveCodeEnvAvailable,

@@ -66,6 +66,7 @@ export function isCodeSessionToolName(
     name === SEARCH_WORKSPACE_TOOL_NAME ||
     name === LIST_WORKSPACE_FILES_TOOL_NAME ||
     name === SITE_SKILL_TOOLS.save ||
+    name === SITE_SKILL_TOOLS.update ||
     hostFileAuthoringToolNames?.has(name) === true
   );
 }
