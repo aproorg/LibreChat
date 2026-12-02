@@ -1,0 +1,276 @@
+import { Types } from 'mongoose';
+import { SITE_SKILL_TOOLS, SITE_SKILL_SEARCH_MAX_QUERY } from 'librechat-data-provider';
+import type { Agent } from 'librechat-data-provider';
+import {
+  readSkillsSiteConfig,
+  handleSiteSkillToolCall,
+  getSiteSkillToolDefinitions,
+} from './tools';
+import { injectSkillCatalog } from '~/agents/skills';
+import { createSkillsSiteClient } from './client';
+
+const SITE = 'https://skills.example.test/';
+const TOKEN = 'id-token-secret-1';
+
+const skill = (over: Record<string, unknown> = {}) => ({
+  id: 'u1~offers',
+  name: 'offers',
+  description: 'Use for offers',
+  ownerId: 'u1',
+  ownerDisplayName: 'Una',
+  sharing: { level: 'private' },
+  updatedAt: '2026-12-01T00:00:00Z',
+  ...over,
+});
+const ok = (data: unknown, status = 200) => ({ status, data });
+
+function setup(responses: Array<{ status: number; data?: unknown }>) {
+  const request = jest.fn(async () => {
+    const next = responses.shift();
+    if (next === undefined) throw new Error('unexpected extra request');
+    return next;
+  });
+  const client = createSkillsSiteClient({
+    apiUrl: 'https://api.example.test',
+    getIdToken: async () => TOKEN,
+    http: { request } as never,
+  });
+  const run = async (name: 'skills_site_search' | 'skills_site_read', args: unknown) =>
+    JSON.parse(await handleSiteSkillToolCall({ name, args, client, siteUrl: SITE }));
+  return { run, request };
+}
+
+const urlOf = (request: jest.Mock, i: number) => (request.mock.calls[i][0] as { url: string }).url;
+
+describe('readSkillsSiteConfig', () => {
+  it('returns both addresses when both are set', () => {
+    expect(
+      readSkillsSiteConfig({ SKILLS_API_URL: 'https://a', SKILLS_SITE_URL: 'https://s' }),
+    ).toEqual({ apiUrl: 'https://a', siteUrl: 'https://s' });
+  });
+
+  it.each([
+    [{ SKILLS_SITE_URL: 'https://s' }],
+    [{ SKILLS_API_URL: 'https://a' }],
+    [{ SKILLS_API_URL: '', SKILLS_SITE_URL: 'https://s' }],
+    [{}],
+  ])('returns null when an address is unset or empty (%j)', (env) => {
+    expect(readSkillsSiteConfig(env)).toBeNull();
+  });
+});
+
+describe('getSiteSkillToolDefinitions', () => {
+  it('offers search and read with the argument limits the handler enforces', () => {
+    const defs = getSiteSkillToolDefinitions();
+    expect(defs.map((d) => d.name)).toEqual([SITE_SKILL_TOOLS.search, SITE_SKILL_TOOLS.read]);
+    const [search, read] = defs;
+    expect(search.parameters).toMatchObject({
+      required: ['q'],
+      properties: { q: { type: 'string', minLength: 1, maxLength: SITE_SKILL_SEARCH_MAX_QUERY } },
+    });
+    expect(read.parameters).toMatchObject({ required: ['id', 'name'] });
+  });
+});
+
+describe('search', () => {
+  it('returns the API list in its order with a site link per skill', async () => {
+    const { run, request } = setup([
+      ok([skill({ id: 'b/1 x', name: 'beta' }), skill({ id: 'a1', name: 'alpha' })]),
+    ]);
+    const out = await run('skills_site_search', { q: 'offers & more' });
+    expect(urlOf(request, 0)).toBe('https://api.example.test/search/skills?q=offers%20%26%20more');
+    expect(out.ok).toBe(true);
+    expect(out.skills.map((s: { name: string }) => s.name)).toEqual(['beta', 'alpha']);
+    // catches: a link built without encoding the id or without trimming the site's trailing slash
+    expect(out.skills[0].url).toBe('https://skills.example.test/#/skill/b%2F1%20x');
+    expect(out.skills[0]).toMatchObject({ ownerDisplayName: 'Una', sharing: { level: 'private' } });
+  });
+
+  it.each([
+    [24, 24],
+    [25, 25],
+    [26, 25],
+  ])('shows %i matches as %i (catches a cap of > 25 or no cap)', async (given, shown) => {
+    const list = Array.from({ length: given }, (_, i) => skill({ id: `s${i}`, name: `s${i}` }));
+    const out = await setup([ok(list)]).run('skills_site_search', { q: 'x' });
+    expect(out.skills.map((s: { name: string }) => s.name)).toEqual(
+      list.slice(0, shown).map((s) => s.name),
+    );
+  });
+
+  it('returns an empty list when nothing matches', async () => {
+    expect(await setup([ok([])]).run('skills_site_search', { q: 'x' })).toEqual({
+      ok: true,
+      skills: [],
+    });
+  });
+
+  it.each([
+    ['empty query', ''],
+    ['a query one past the limit', 'x'.repeat(SITE_SKILL_SEARCH_MAX_QUERY + 1)],
+    ['a non-string query', 7],
+  ])('refuses %s without calling the site', async (_label, q) => {
+    const { run, request } = setup([]);
+    const out = await run('skills_site_search', { q });
+    expect(out).toMatchObject({ ok: false, code: 'bad_request' });
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('accepts a query exactly at the limit', async () => {
+    const out = await setup([ok([])]).run('skills_site_search', {
+      q: 'x'.repeat(SITE_SKILL_SEARCH_MAX_QUERY),
+    });
+    expect(out.ok).toBe(true);
+  });
+
+  describe('when the site has no search yet (404)', () => {
+    const mine = [
+      skill({ id: 'm1', name: 'offer-writer', description: 'Writes things' }),
+      skill({ id: 'm2', name: 'other', description: 'Handy' }),
+    ];
+    const shared = [
+      skill({ id: 's1', name: 'pricing', description: 'Use when drafting OFFERS for a client' }),
+      skill({ id: 'm1', name: 'offer-writer', description: 'Writes things' }),
+    ];
+
+    it('lists mine and shared, filters on name and description, own first, once each', async () => {
+      const { run, request } = setup([{ status: 404 }, ok(mine), ok(shared)]);
+      const out = await run('skills_site_search', { q: 'offer' });
+      expect(urlOf(request, 1)).toBe('https://api.example.test/skills?scope=mine');
+      expect(urlOf(request, 2)).toBe('https://api.example.test/skills?scope=shared');
+      // catches: shared before mine, a name-only filter, a case-sensitive filter, no de-duplication
+      expect(out.skills.map((s: { id: string }) => s.id)).toEqual(['m1', 's1']);
+    });
+
+    it('caps the filtered list at 25', async () => {
+      const many = Array.from({ length: 30 }, (_, i) => skill({ id: `m${i}`, name: `offer${i}` }));
+      const out = await setup([{ status: 404 }, ok(many), ok([])]).run('skills_site_search', {
+        q: 'offer',
+      });
+      expect(out.skills).toHaveLength(25);
+    });
+
+    it('reports a failed listing instead of an empty result', async () => {
+      const out = await setup([{ status: 404 }, ok(mine), { status: 500 }]).run(
+        'skills_site_search',
+        { q: 'offer' },
+      );
+      // catches: swallowing the failure and showing "no skills found"
+      expect(out).toMatchObject({ ok: false, code: 'store_unavailable' });
+    });
+  });
+
+  it('does not fall back on a failure other than 404', async () => {
+    const { run, request } = setup([{ status: 403 }]);
+    const out = await run('skills_site_search', { q: 'offer' });
+    expect(out).toMatchObject({ ok: false, code: 'not_allowed' });
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('read', () => {
+  const full = (over: Record<string, unknown> = {}) => ({
+    ...skill(),
+    files: [
+      { path: 'SKILL.md', content: '# offers', binary: false },
+      { path: 'logo.png', content: 'QUJD', binary: true },
+    ],
+    ...over,
+  });
+  const ARGS = { id: 'u1~offers', name: 'offers' };
+
+  it('returns the skill with its files and a site link', async () => {
+    const out = await setup([ok(full())]).run('skills_site_read', ARGS);
+    expect(out.ok).toBe(true);
+    expect(out.skill.url).toBe('https://skills.example.test/#/skill/u1~offers');
+    expect(out.skill.sharing).toEqual({ level: 'private' });
+    expect(out.skill.files[0]).toEqual({ path: 'SKILL.md', content: '# offers', binary: false });
+  });
+
+  it('names a binary file without sending its bytes to the model', async () => {
+    const out = await setup([ok(full())]).run('skills_site_read', ARGS);
+    expect(out.skill.files[1]).toEqual({ path: 'logo.png', binary: true });
+  });
+
+  it('joins a paged skill in order', async () => {
+    const files = [
+      { path: 'SKILL.md', content: 'AB', binary: false },
+      { path: 'b.md', content: 'CD', binary: false },
+    ];
+    const bytes = Buffer.from(JSON.stringify(files));
+    const half = Math.ceil(bytes.length / 2);
+    const out = await setup([
+      ok(full({ files: [], filesParts: 2, filesVersion: 'v9' })),
+      ok({ data: bytes.subarray(0, half).toString('base64') }),
+      ok({ data: bytes.subarray(half).toString('base64') }),
+    ]).run('skills_site_read', ARGS);
+    expect(out.skill.files.map((f: { path: string }) => f.path)).toEqual(['SKILL.md', 'b.md']);
+  });
+
+  it('refuses when the site names the id differently, and shows no files', async () => {
+    const out = await setup([ok(full({ name: 'renamed' }))]).run('skills_site_read', ARGS);
+    // catches: reading without comparing the model's name to the site's name
+    expect(out).toMatchObject({ ok: false, code: 'name_mismatch' });
+    expect(JSON.stringify(out)).not.toContain('# offers');
+  });
+
+  it.each([[{ id: '', name: 'offers' }], [{ id: 'u1~offers', name: '' }], [{ id: 'u1~offers' }]])(
+    'refuses incomplete arguments %j',
+    async (args) => {
+      const { run, request } = setup([]);
+      expect(await run('skills_site_read', args)).toMatchObject({ ok: false, code: 'bad_request' });
+      expect(request).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    [404, 'not_found'],
+    [403, 'not_allowed'],
+    [500, 'store_unavailable'],
+  ])('maps a %i answer to %s with a hint for the model', async (status, code) => {
+    const out = await setup([{ status }]).run('skills_site_read', { id: 'x', name: 'x' });
+    expect(out).toMatchObject({ ok: false, code });
+    expect(typeof out.hint).toBe('string');
+    expect(out.hint.length).toBeGreaterThan(0);
+    expect(JSON.stringify(out)).not.toContain(TOKEN);
+  });
+
+  it('answers login_expired when the sign-in cannot be refreshed', async () => {
+    const out = await setup([{ status: 401 }, { status: 401 }]).run('skills_site_read', {
+      id: 'x',
+      name: 'x',
+    });
+    expect(out).toMatchObject({ ok: false, code: 'login_expired' });
+  });
+});
+
+describe('injectSkillCatalog with site skills', () => {
+  const run = async (siteSkillsAvailable?: boolean) => {
+    const toolRegistry = new Map();
+    const result = await injectSkillCatalog({
+      agent: { id: 'a', instructions: '' } as unknown as Agent,
+      toolDefinitions: undefined,
+      toolRegistry: toolRegistry as never,
+      accessibleSkillIds: [new Types.ObjectId()],
+      contextWindowTokens: 200_000,
+      listSkillsByAccess: jest.fn(async () => ({ skills: [], has_more: false, after: null })),
+      siteSkillsAvailable,
+    });
+    return { result, toolRegistry };
+  };
+  const names = (defs?: Array<{ name: string }>) => (defs ?? []).map((d) => d.name);
+
+  it('registers search and read in the model definitions, the registry and the tool names', async () => {
+    const { result, toolRegistry } = await run(true);
+    const both = ['skills_site_search', 'skills_site_read'];
+    expect(names(result.toolDefinitions)).toEqual(expect.arrayContaining(both));
+    expect(both.every((n) => toolRegistry.has(n))).toBe(true);
+    expect(result.toolNames).toEqual(expect.arrayContaining(both));
+  });
+
+  it.each([[false], [undefined]])('registers neither when availability is %s', async (flag) => {
+    const { result, toolRegistry } = await run(flag);
+    expect(names(result.toolDefinitions).some((n) => n.startsWith('skills_site_'))).toBe(false);
+    expect(toolRegistry.has('skills_site_read')).toBe(false);
+  });
+});

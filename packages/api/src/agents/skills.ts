@@ -11,8 +11,11 @@ import type { LCToolRegistry, LCTool, InjectedMessage } from '@librechat/agents'
 import type { BaseMessage } from '@librechat/agents/langchain/messages';
 import type { Types } from 'mongoose';
 import { getSkillToolDefinition, isSkillToolAvailable, registerCodeExecutionTools } from './tools';
+import { getSiteSkillToolDefinitions } from '~/skills/site';
 import { createSkillContentDigest } from './compatibility';
 import { logAxiosError } from '~/utils';
+
+export { createSkillsSiteClient, readSkillsSiteConfig } from '~/skills/site';
 
 /**
  * Load a single skill by name, constrained to an ACL-accessible ID set.
@@ -459,6 +462,8 @@ export interface InjectSkillCatalogParams {
   skillAuthoringAvailable?: boolean;
   /** Read-only catalog snapshot preloaded for current-policy inspection. */
   resolvedCatalog?: ResolvedSkillCatalog;
+  /** When true, registers the skills-site search and read tools. */
+  siteSkillsAvailable?: boolean;
 }
 
 export type SkillCatalogSummary = Awaited<
@@ -686,7 +691,13 @@ export async function injectSkillCatalog(
     maxCatalogSkills,
     resolvedCatalog,
     skillAuthoringAvailable = false,
+    siteSkillsAvailable = false,
   } = params;
+  const siteSkillTools = siteSkillsAvailable ? getSiteSkillToolDefinitions() : [];
+  const siteSkillToolNames = siteSkillTools.map((def) => def.name);
+  for (const def of siteSkillTools) {
+    toolRegistry?.set(def.name, def);
+  }
   const { activeSkills, catalogLimit, visibleCount, reachedEnd } =
     resolvedCatalog ??
     (await resolveSkillCatalog({
@@ -707,9 +718,10 @@ export async function injectSkillCatalog(
    */
   if (activeSkills.length === 0 && !skillAuthoringAvailable) {
     return {
-      toolDefinitions: inputDefs,
+      toolDefinitions:
+        siteSkillTools.length > 0 ? [...(inputDefs ?? []), ...siteSkillTools] : inputDefs,
       skillCount: 0,
-      toolNames: [],
+      toolNames: siteSkillToolNames,
       activeSkillIds: [],
       activeSkillNames: new Set<string>(),
     };
@@ -868,11 +880,11 @@ export async function injectSkillCatalog(
     workspaceEnvironment,
     workspaceLinkedWorktrees,
   });
-  workingDefs = codeExecResult.toolDefinitions;
+  workingDefs = [...codeExecResult.toolDefinitions, ...siteSkillTools];
 
   const toolNames = skillToolAvailable
-    ? [skillToolDef.name, ReadFileToolDefinition.name]
-    : [ReadFileToolDefinition.name];
+    ? [skillToolDef.name, ReadFileToolDefinition.name, ...siteSkillToolNames]
+    : [ReadFileToolDefinition.name, ...siteSkillToolNames];
 
   return {
     toolDefinitions: workingDefs,

@@ -1,0 +1,148 @@
+import { SITE_SKILL_TOOLS, siteSkillArgs, siteSkillUrl } from 'librechat-data-provider';
+import type { LCTool } from '@librechat/agents';
+import type { SiteSkill, SiteSkillResult, SiteSkillErrorCode } from './contracts';
+import type { createSkillsSiteClient } from './client';
+
+export type SiteSkillClient = ReturnType<typeof createSkillsSiteClient>;
+export type SiteSkillReadToolName = typeof SITE_SKILL_TOOLS.search | typeof SITE_SKILL_TOOLS.read;
+
+const SEARCH_CAP = 25;
+
+export interface SkillsSiteConfig {
+  apiUrl: string;
+  siteUrl: string;
+}
+
+export function readSkillsSiteConfig(env: {
+  SKILLS_API_URL?: string;
+  SKILLS_SITE_URL?: string;
+}): SkillsSiteConfig | null {
+  const { SKILLS_API_URL: apiUrl, SKILLS_SITE_URL: siteUrl } = env;
+  return apiUrl && siteUrl ? { apiUrl, siteUrl } : null;
+}
+
+export function isSiteSkillReadTool(name: string): name is SiteSkillReadToolName {
+  return name === SITE_SKILL_TOOLS.search || name === SITE_SKILL_TOOLS.read;
+}
+
+const SEARCH_DEF: LCTool = Object.freeze({
+  name: SITE_SKILL_TOOLS.search,
+  toolType: 'builtin',
+  description:
+    "Search the skills site for skills by words (the skill name or when to use it). Returns at most 25 matches, the signed-in person's own skills first. Use this when the person asks whether a skill exists for something.",
+  parameters: Object.freeze({
+    type: 'object',
+    properties: {
+      q: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 200,
+        description: 'Words to look for, such as "offers" or "pricing".',
+      },
+    },
+    required: ['q'],
+  }) as LCTool['parameters'],
+}) as LCTool;
+
+const READ_DEF: LCTool = Object.freeze({
+  name: SITE_SKILL_TOOLS.read,
+  toolType: 'builtin',
+  description:
+    'Read one skill from the skills site with all of its files. Pass the id and name exactly as a search returned them.',
+  parameters: Object.freeze({
+    type: 'object',
+    properties: {
+      id: { type: 'string', minLength: 1, description: 'The skill id from a search result.' },
+      name: { type: 'string', minLength: 1, description: 'The skill name from the same result.' },
+    },
+    required: ['id', 'name'],
+  }) as LCTool['parameters'],
+}) as LCTool;
+
+export function getSiteSkillToolDefinitions(): LCTool[] {
+  return [SEARCH_DEF, READ_DEF];
+}
+
+const HINTS: Record<SiteSkillErrorCode, string> = {
+  login_expired: 'The person must sign in again before the skills site can be used.',
+  not_allowed: 'The person is not allowed to see this skill.',
+  not_found: 'No such skill. Search again and use the id and name from a result.',
+  name_taken_own: 'The person already has a skill with this name.',
+  name_taken_other: 'Another person already has a skill with this name.',
+  refused: 'The skills site refused the files.',
+  too_large: 'The skill is too large for the skills site.',
+  folder_unreadable: 'The folder could not be read.',
+  name_mismatch: 'The name does not match the id. Search again and use both from one result.',
+  unknown_group: 'No single group has that name.',
+  bad_request: 'The arguments are invalid. Check them against the tool definition.',
+  store_unavailable: 'The skills site is not answering. Try again later.',
+};
+
+const failure = (code: SiteSkillErrorCode) => ({ ok: false, code, hint: HINTS[code] });
+
+const listed = (siteUrl: string, s: SiteSkill) => ({
+  id: s.id,
+  name: s.name,
+  description: s.description,
+  ownerDisplayName: s.ownerDisplayName,
+  sharing: s.sharing,
+  url: siteSkillUrl(siteUrl, s.id),
+});
+
+/** Used while the site has no search call: own skills first, then shared ones not already listed. */
+async function searchLocally(
+  client: SiteSkillClient,
+  q: string,
+): Promise<SiteSkillResult<SiteSkill[]>> {
+  const [mine, shared] = await Promise.all([client.list('mine'), client.list('shared')]);
+  if (!mine.ok) return mine;
+  if (!shared.ok) return shared;
+  const own = new Set(mine.value.map((s) => s.id));
+  const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = [...mine.value, ...shared.value.filter((s) => !own.has(s.id))].filter((s) => {
+    const text = `${s.name} ${s.description}`.toLowerCase();
+    return terms.some((t) => text.includes(t));
+  });
+  return { ok: true, value: matches };
+}
+
+async function search(client: SiteSkillClient, siteUrl: string, args: unknown) {
+  const parsed = siteSkillArgs[SITE_SKILL_TOOLS.search].safeParse(args);
+  if (!parsed.success) return failure('bad_request');
+  let found = await client.search(parsed.data.q);
+  if (!found.ok && found.error.code === 'not_found') {
+    found = await searchLocally(client, parsed.data.q);
+  }
+  if (!found.ok) return failure(found.error.code);
+  return { ok: true, skills: found.value.slice(0, SEARCH_CAP).map((s) => listed(siteUrl, s)) };
+}
+
+async function read(client: SiteSkillClient, siteUrl: string, args: unknown) {
+  const parsed = siteSkillArgs[SITE_SKILL_TOOLS.read].safeParse(args);
+  if (!parsed.success) return failure('bad_request');
+  const found = await client.read(parsed.data.id);
+  if (!found.ok) return failure(found.error.code);
+  if (found.value.name !== parsed.data.name) return failure('name_mismatch');
+  // Binary bytes would only fill the model's context; the path and flag are what it can use.
+  const files = found.value.files.map((f) => (f.binary ? { path: f.path, binary: true } : f));
+  return { ok: true, skill: { ...listed(siteUrl, found.value), files } };
+}
+
+/** Returns the JSON text the model reads and the tool card parses. */
+export async function handleSiteSkillToolCall({
+  name,
+  args,
+  client,
+  siteUrl,
+}: {
+  name: SiteSkillReadToolName;
+  args: unknown;
+  client: SiteSkillClient;
+  siteUrl: string;
+}): Promise<string> {
+  const result =
+    name === SITE_SKILL_TOOLS.search
+      ? await search(client, siteUrl, args)
+      : await read(client, siteUrl, args);
+  return JSON.stringify(result);
+}

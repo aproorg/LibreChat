@@ -20,7 +20,10 @@ const {
   enrichWithSkillConfigurable,
   mergeDeploymentSkillIds,
   createDeploymentSkillMethods,
+  createAxiosInstance,
   createSkillFileSaver,
+  readSkillsSiteConfig,
+  createSkillsSiteClient,
   createSkillManagementFileSaver,
   isDeploymentSkillFileSource,
   getDeploymentSkillDownloadStream,
@@ -38,6 +41,7 @@ const {
 } = require('librechat-data-provider');
 const { checkPermission, grantPermission } = require('~/server/services/PermissionService');
 const { getFileStrategy } = require('~/server/utils/getFileStrategy');
+const { createOpenIDSessionTokenProvider } = require('~/server/services/OpenIDSessionRefresh');
 const db = require('~/models');
 
 const deploymentSkillMethods = createDeploymentSkillMethods({
@@ -322,6 +326,24 @@ function enrichLoadedToolsWithAgentContext({ result, req, ctx = {}, fallback = {
   });
 }
 
+const skillsSiteConfig = readSkillsSiteConfig(process.env);
+const skillsSiteHttp = skillsSiteConfig ? createAxiosInstance() : null;
+
+/** Acts as the signed-in person: every call carries their own ID token. */
+function getSiteSkillClient(req) {
+  const tokens = createOpenIDSessionTokenProvider({
+    req,
+    res: req.res,
+    user: req.user,
+    tokenPreference: 'id_token',
+  });
+  return createSkillsSiteClient({
+    apiUrl: skillsSiteConfig.apiUrl,
+    http: skillsSiteHttp,
+    getIdToken: async ({ forceRefresh }) => (await tokens({ forceRefresh }))?.id_token,
+  });
+}
+
 /** Skill-related properties for ToolExecuteOptions (stable references, allocated once). */
 const skillToolDeps = {
   getSkillByName: deploymentSkillMethods.getSkillByName,
@@ -363,6 +385,9 @@ const skillToolDeps = {
    */
   readSandboxImage,
   writeSandboxFile,
+  siteSkills: skillsSiteConfig
+    ? { siteUrl: skillsSiteConfig.siteUrl, getClient: getSiteSkillClient }
+    : undefined,
 };
 
 function getSkillToolDeps() {

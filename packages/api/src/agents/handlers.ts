@@ -50,6 +50,7 @@ import type {
   BackgroundToolWakeupRegistration,
   PendingBackgroundCompletionControls,
 } from './backgroundCompletion';
+import type { SiteSkillClient, SiteSkillReadToolName } from '~/skills/site';
 import type { SkillFileRecord, PrimeSkillFilesResult } from './skillFiles';
 import type { ArtifactDeliveryFailure } from '~/files/code';
 import type { BackgroundToolResultState } from './harvest';
@@ -134,6 +135,7 @@ import {
 } from './intent';
 import { buildSkillPrimeMessage, isSkillFilePath, SKILL_FILE_PREFIX } from './skills';
 import { resolveCallerCapabilityProjectionSnapshot } from './callerCapabilities';
+import { isSiteSkillReadTool, handleSiteSkillToolCall } from '~/skills/site';
 import { formatEditConflict, parseEditConflict } from '~/code/edits';
 import { BACKGROUND_TOOL_INVOCATION_CONFIG_KEY } from './invocation';
 import { mergeCodeFilesIntoContext } from './codeFilesSession';
@@ -432,6 +434,11 @@ export interface ToolExecuteOptions {
     source?: 'inline' | 'github' | 'notion' | 'deployment';
     disableModelInvocation?: boolean;
   } | null>;
+  /** Skills-site access for the signed-in person; `getClient` is null when the site is not configured. */
+  siteSkills?: {
+    siteUrl: string;
+    getClient: (req: ServerRequest) => SiteSkillClient | null;
+  };
   /** Creates a skill from a tool-authored SKILL.md body. */
   createSkill?: (data: {
     name: string;
@@ -2787,6 +2794,25 @@ async function handleWorkspaceSearchCall(
     );
     return errorResult(tc, 'The attached workspace could not be searched.');
   }
+}
+
+async function handleSiteSkillCall(
+  tc: ToolCallRequest,
+  name: SiteSkillReadToolName,
+  options: ToolExecuteOptions,
+  req: ServerRequest | undefined,
+): Promise<ToolExecuteResult> {
+  const client = req ? options.siteSkills?.getClient(req) : null;
+  if (!client || !options.siteSkills) {
+    return errorResult(tc, 'The skills site is not configured.');
+  }
+  const content = await handleSiteSkillToolCall({
+    name,
+    args: tc.args,
+    client,
+    siteUrl: options.siteSkills.siteUrl,
+  });
+  return { toolCallId: tc.id, status: 'success', content };
 }
 
 async function handleWorkspaceListCall(
@@ -7351,6 +7377,7 @@ export function createToolExecuteHandler(options: ToolExecuteOptions): EventHand
                   if (
                     tc.name === Constants.SKILL_TOOL ||
                     tc.name === Constants.READ_FILE ||
+                    isSiteSkillReadTool(tc.name) ||
                     tc.name === SEARCH_WORKSPACE_TOOL_NAME ||
                     tc.name === LIST_WORKSPACE_FILES_TOOL_NAME ||
                     isFileAuthoringCall
@@ -7383,6 +7410,8 @@ export function createToolExecuteHandler(options: ToolExecuteOptions): EventHand
                           },
                           runSignal,
                         );
+                      } else if (isSiteSkillReadTool(tc.name)) {
+                        handlerResult = await handleSiteSkillCall(tc, tc.name, options, req);
                       } else if (tc.name === SEARCH_WORKSPACE_TOOL_NAME) {
                         handlerResult = await handleWorkspaceSearchCall(
                           tc,
