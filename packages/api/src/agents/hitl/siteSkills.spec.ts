@@ -2,12 +2,7 @@ import { executeHooks } from '@librechat/agents';
 import { SITE_SKILL_APPROVAL_TOOLS, SITE_SKILL_TOOLS } from 'librechat-data-provider';
 import type { TToolApprovalPolicy } from 'librechat-data-provider';
 import type { HookRegistry } from '@librechat/agents';
-import {
-  SITE_SKILL_APPROVAL_MATCHER,
-  createSiteSkillApprovalHook,
-  registerSiteSkillApprovalHook,
-} from './siteSkills';
-import { clearToolApprovalHooks } from './hooks';
+import { createSiteSkillApprovalHook } from './siteSkills';
 import { buildHITLRunWiring } from './runtime';
 
 const signal = new AbortController().signal;
@@ -63,23 +58,9 @@ describe('site skill approval hook', () => {
       ),
     ).resolves.toEqual({ decision: 'ask' });
   });
-
-  // catches an unanchored matcher
-  test('matcher accepts the three tools and nothing near them', () => {
-    expect(SITE_SKILL_APPROVAL_MATCHER).toBe('^skills_site_(update|share|restore)$');
-    const re = new RegExp(SITE_SKILL_APPROVAL_MATCHER);
-    for (const name of SITE_SKILL_APPROVAL_TOOLS) {
-      expect(re.test(name)).toBe(true);
-    }
-    for (const name of ['skills_site_updates', 'xskills_site_share', 'skills_site_save']) {
-      expect(re.test(name)).toBe(false);
-    }
-  });
 });
 
-describe('registered site skill approval hook in a run', () => {
-  afterEach(clearToolApprovalHooks);
-
+describe('site skill approval hook in a run', () => {
   const decide = async (policy: TToolApprovalPolicy, toolName: string) => {
     const wiring = buildHITLRunWiring(policy);
     const result = await executeHooks({
@@ -96,20 +77,19 @@ describe('registered site skill approval hook in a run', () => {
     return result.decision;
   };
 
-  // catches a hook that is built but never registered: allow-all would then let the update through
+  // catches a run wiring that leaves the hook out: allow-all would then let the call through
   test.each<[string, TToolApprovalPolicy]>([
     ['allow-all', { enabled: true, mode: 'default', allow: ['*'] }],
     ['bypass', { enabled: true, mode: 'bypass' }],
     ['bypass with allow-all', { enabled: true, mode: 'bypass', allow: ['*'] }],
-  ])('asks for update, share and restore under %s', async (_label, policy) => {
-    registerSiteSkillApprovalHook();
-    for (const name of ['skills_site_update', 'skills_site_share', 'skills_site_restore']) {
+  ])('asks for update, share and restore under %s with nothing registered', async (_l, policy) => {
+    for (const name of SITE_SKILL_APPROVAL_TOOLS) {
       await expect(decide(policy, name)).resolves.toBe('ask');
     }
   });
 
-  test.each(['skills_site_share', 'skills_site_restore'])(
-    'allow-all lets %s through without the registered hook',
+  test.each([SITE_SKILL_TOOLS.versions, SITE_SKILL_TOOLS.read, SITE_SKILL_TOOLS.save])(
+    'keeps %s allowed under allow-all',
     async (name) => {
       await expect(decide({ enabled: true, mode: 'default', allow: ['*'] }, name)).resolves.toBe(
         'allow',
@@ -117,24 +97,8 @@ describe('registered site skill approval hook in a run', () => {
     },
   );
 
-  test('does not ask for versions under allow-all', async () => {
-    registerSiteSkillApprovalHook();
-    await expect(
-      decide({ enabled: true, mode: 'default', allow: ['*'] }, 'skills_site_versions'),
-    ).resolves.toBe('allow');
-  });
-
-  // control: proves the ask above comes from the hook, not from the policy
-  test('allow-all lets the update through without the registered hook', async () => {
-    await expect(
-      decide({ enabled: true, mode: 'default', allow: ['*'] }, 'skills_site_update'),
-    ).resolves.toBe('allow');
-  });
-
-  test('does not ask for a site read under allow-all', async () => {
-    registerSiteSkillApprovalHook();
-    await expect(
-      decide({ enabled: true, mode: 'default', allow: ['*'] }, 'skills_site_read'),
-    ).resolves.toBe('allow');
+  test('builds no wiring, so no hook, when approval is off', () => {
+    expect(buildHITLRunWiring({ enabled: false })).toBeUndefined();
+    expect(buildHITLRunWiring(undefined)).toBeUndefined();
   });
 });

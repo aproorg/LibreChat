@@ -20,8 +20,10 @@ const summary = {
   updatedAt: '2026-12-01T00:00:00Z',
 };
 
-function person(id: string) {
-  return { user: { id }, config: {} } as unknown as ServerRequest;
+const APPROVAL_ON = { endpoints: { agents: { toolApproval: { enabled: true } } } };
+
+function person(id: string, config: object = {}) {
+  return { user: { id }, config } as unknown as ServerRequest;
 }
 
 /** One id token per person, looked up by the request the handler hands to `getClient`. */
@@ -207,7 +209,11 @@ describe('site skill save through the tool-execute handler', () => {
     async (_l, name, args) => {
       const exec = sandbox();
       const request = jest.fn();
-      const handler = wired({ req: person('u1'), codeEnvAvailable: false }, exec, request);
+      const handler = wired(
+        { req: person('u1', APPROVAL_ON), codeEnvAvailable: false },
+        exec,
+        request,
+      );
       const [result] = await dispatch(handler, [{ id: 'x1', name, args }]);
       expect(result.status).toBe('error');
       expect(exec).not.toHaveBeenCalled();
@@ -215,7 +221,7 @@ describe('site skill save through the tool-execute handler', () => {
     },
   );
 
-  it("sends an approved update as PUT /skills/{id} with the person's token and the folder's files", async () => {
+  it("sends an update as PUT /skills/{id} with the person's token and the folder's files when tool approval is on", async () => {
     const exec = sandbox();
     const full = { ...summary, files: [{ path: 'SKILL.md', content: 'old', binary: false }] };
     const request = jest.fn(
@@ -224,7 +230,11 @@ describe('site skill save through the tool-execute handler', () => {
         data: full,
       }),
     );
-    const handler = wired({ req: person('u1'), codeEnvAvailable: true }, exec, request);
+    const handler = wired(
+      { req: person('u1', APPROVAL_ON), codeEnvAvailable: true },
+      exec,
+      request,
+    );
     const [result] = await dispatch(handler, [
       {
         id: 'u1',
@@ -246,6 +256,25 @@ describe('site skill save through the tool-execute handler', () => {
       files: [{ path: 'SKILL.md', content: SKILL_MD, binary: false }],
     });
   });
+
+  it.each([
+    ['update', 'skills_site_update', updateArgs],
+    ['share', 'skills_site_share', { ...updateArgs, sharing: { level: 'public' } }],
+    ['restore', 'skills_site_restore', { id: 'u1~offers', name: 'offers', versionId: 'v1' }],
+  ])(
+    'refuses %s when tool approval is off or missing, touching neither sandbox nor site',
+    async (_l, name, args) => {
+      for (const config of [{}, { endpoints: { agents: { toolApproval: { enabled: false } } } }]) {
+        const exec = sandbox();
+        const request = jest.fn();
+        const handler = wired({ req: person('u1', config), codeEnvAvailable: true }, exec, request);
+        const [result] = await dispatch(handler, [{ id: 'x1', name, args }]);
+        expect(result.status).toBe('error');
+        expect(exec).not.toHaveBeenCalled();
+        expect(request).not.toHaveBeenCalled();
+      }
+    },
+  );
 
   it('returns an error result when the sandbox exec is not wired', async () => {
     const { request, run } = setup(true);
@@ -272,7 +301,7 @@ describe('site skill share, versions and restore through the tool-execute handle
     const handler = createToolExecuteHandler({
       loadTools: jest.fn(async () => ({
         loadedTools: [] as never[],
-        configurable: { req: person('u1'), codeEnvAvailable: false },
+        configurable: { req: person('u1', APPROVAL_ON), codeEnvAvailable: false },
       })),
       siteSkills: {
         siteUrl: SITE,

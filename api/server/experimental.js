@@ -37,7 +37,6 @@ const {
   handleJsonParseError,
   initializeFileStorage,
   loadToolApprovalHooks,
-  registerSiteSkillApprovalHook,
   maybeInjectQueryDevtoolsBootstrap,
   injectConfiguredFooterBootstrap,
   preAuthTenantMiddleware,
@@ -531,7 +530,6 @@ if (cluster.isMaster) {
     await loadToolApprovalHooks(toolApproval?.enabled ? toolApproval.hooks : undefined, {
       basePath: path.resolve(__dirname, '../..'),
     });
-    registerSiteSkillApprovalHook();
     expiredFileSweep.configure({ appConfig, loadAppConfig: getAppConfig });
     await runAsSystem(async () => {
       await performStartupChecks(appConfig);

@@ -50,15 +50,15 @@ import { initializeAgent } from './initialize';
 
 const SITE_TOOL_NAMES = [SITE_SKILL_TOOLS.search, SITE_SKILL_TOOLS.read];
 
-function build(session?: Record<string, unknown>) {
+function build(session?: Record<string, unknown>, config: object = {}, tools: string[] = []) {
   const agent = {
     id: 'agent-1',
     model: 'test-model',
     provider: Providers.OPENAI,
-    tools: [],
+    tools,
     model_parameters: { model: 'test-model' },
   } as unknown as Agent;
-  const req = { user: { id: 'user-1' }, config: {}, session } as unknown as ServerRequest;
+  const req = { user: { id: 'user-1' }, config, session } as unknown as ServerRequest;
   mockGetProviderConfig.mockReturnValue({
     getOptions: jest
       .fn()
@@ -84,7 +84,11 @@ function build(session?: Record<string, unknown>) {
     listSkillsByAccess: jest.fn().mockResolvedValue({ skills: [], has_more: false, after: null }),
   };
   const run = (
-    extra: { accessibleSkillIds?: Types.ObjectId[]; siteSkillsConfigured?: boolean } = {},
+    extra: {
+      accessibleSkillIds?: Types.ObjectId[];
+      siteSkillsConfigured?: boolean;
+      codeEnvAvailable?: boolean;
+    } = {},
   ) =>
     initializeAgent(
       {
@@ -135,5 +139,49 @@ describe('initializeAgent — skills-site tools', () => {
     const result = await build({ openidTokens: { accessToken: 'a' } }).run();
     expect(namesOf(result)).not.toContain(SITE_SKILL_TOOLS.search);
     expect(namesOf(result)).not.toContain(SITE_SKILL_TOOLS.read);
+  });
+});
+
+describe('initializeAgent — site skill tools behind tool approval', () => {
+  const session = { openidTokens: { accessToken: 'a' } };
+  const withApproval = (toolApproval?: object) => ({
+    endpoints: { [EModelEndpoint.agents]: { toolApproval } },
+  });
+  const guarded = [SITE_SKILL_TOOLS.share, SITE_SKILL_TOOLS.restore];
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('offers update, share and restore when tool approval is enabled and code runs', async () => {
+    const result = await build(session, withApproval({ enabled: true }), ['execute_code']).run({
+      siteSkillsConfigured: true,
+      codeEnvAvailable: true,
+    });
+    expect(namesOf(result)).toEqual(expect.arrayContaining([SITE_SKILL_TOOLS.update, ...guarded]));
+  });
+
+  it('offers share and restore but not update when there is no code environment', async () => {
+    const result = await build(session, withApproval({ enabled: true })).run({
+      siteSkillsConfigured: true,
+    });
+    expect(namesOf(result)).toEqual(expect.arrayContaining(guarded));
+    expect(namesOf(result)).not.toContain(SITE_SKILL_TOOLS.update);
+  });
+
+  it.each([
+    ['disabled', withApproval({ enabled: false })],
+    ['without an enabled flag', withApproval({})],
+    ['absent', withApproval()],
+    ['an empty config', {}],
+  ])('withholds update, share and restore when tool approval is %s', async (_l, config) => {
+    const result = await build(session, config, ['execute_code']).run({
+      siteSkillsConfigured: true,
+      codeEnvAvailable: true,
+    });
+    for (const name of [SITE_SKILL_TOOLS.update, ...guarded]) {
+      expect(namesOf(result)).not.toContain(name);
+    }
+    expect(namesOf(result)).toContain(SITE_SKILL_TOOLS.versions);
   });
 });

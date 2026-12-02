@@ -9,6 +9,8 @@ import {
 import {
   AGENT_BACKGROUND_COMPLETION_RESULT_MAX_CHARS_DEFAULT,
   SITE_SKILL_TOOLS,
+  EModelEndpoint,
+  SITE_SKILL_APPROVAL_TOOLS,
   hasActivePiiFields,
   hasActivePiiPatterns,
   hasToolCallErrorPrefix,
@@ -156,6 +158,7 @@ import { resolveDownloadPath } from '~/storage/path';
 import { parseFrontmatter } from '../skills/import';
 import { cleanCodeToolOutput } from './cleanup';
 import { primeSkillFiles } from './skillFiles';
+import { isHITLEnabled } from './hitl/policy';
 import { instrumentPtcToolMap } from './ptc';
 import { markSandboxReady } from './prewarm';
 import { normalizeEditArgs } from './edits';
@@ -2834,6 +2837,8 @@ async function handleSiteSkillCall(
   });
   return { toolCallId: tc.id, status: 'success', content };
 }
+
+const SITE_SKILL_APPROVAL_NAMES: ReadonlySet<string> = new Set(SITE_SKILL_APPROVAL_TOOLS);
 
 const SITE_SKILL_MANAGE_HANDLERS: Record<string, typeof handleSiteSkillShare> = {
   [SITE_SKILL_TOOLS.share]: handleSiteSkillShare,
@@ -7461,6 +7466,13 @@ export function createToolExecuteHandler(options: ToolExecuteOptions): EventHand
                     isFileAuthoringCall
                   ) {
                     const req = mergedConfigurable?.req as ServerRequest | undefined;
+                    /* The forced ask only exists in runs with approval on; without it these must not run. */
+                    if (
+                      SITE_SKILL_APPROVAL_NAMES.has(tc.name) &&
+                      !isHITLEnabled(req?.config?.endpoints?.[EModelEndpoint.agents]?.toolApproval)
+                    ) {
+                      return errorResult(tc, `${tc.name} requires tool approval to be enabled.`);
+                    }
                     const filtered = filteredToolArgumentsResult(tc, req, tc.args);
                     if (filtered != null) {
                       return filtered;
