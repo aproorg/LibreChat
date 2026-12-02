@@ -2522,6 +2522,24 @@ describe('site skill copies', () => {
     expect(await methods.listSkillFiles(_id)).toEqual([]);
   });
 
+  it('keeps the old files when writing the refreshed ones fails', async () => {
+    // catches: deleting the old rows before the new ones are safely stored
+    const { _id } = await methods.upsertSiteSkillCopy(copyInput());
+    const write = jest
+      .spyOn(SkillFile, 'bulkWrite')
+      .mockRejectedValueOnce(new Error('write failed') as never);
+    await expect(
+      methods.upsertSiteSkillCopy(
+        copyInput({
+          files: [siteFiles[0], { path: 'references/new.md', content: 'new text', binary: false }],
+        }),
+      ),
+    ).rejects.toThrow('write failed');
+    write.mockRestore();
+    const files = await methods.listSkillFiles(_id);
+    expect(files.map((f) => f.relativePath)).toEqual(['assets/logo.png', 'references/guide.md']);
+  });
+
   it('keeps separate copies per site skill id and per person', async () => {
     // catches: a find keyed on the id alone, or on the author alone
     await methods.upsertSiteSkillCopy(copyInput());

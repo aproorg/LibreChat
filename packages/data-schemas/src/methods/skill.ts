@@ -1880,25 +1880,37 @@ export function createSkillMethods(
       { upsert: true, new: true, runValidators: true, setDefaultsOnInsert: true },
     ).lean();
     const skillId = (doc as unknown as { _id: Types.ObjectId })._id;
-    await SkillFile.deleteMany({ skillId });
+    // (skillId, relativePath) is unique, so rows are replaced in place and only then are the
+    // paths the new copy no longer has removed: a failed write never empties the old file set.
     if (extras.length > 0) {
-      await SkillFile.insertMany(
+      await tenantSafeBulkWrite(
+        SkillFile,
         extras.map((file) => ({
-          skillId,
-          relativePath: file.path,
-          file_id: randomUUID(),
-          filename: file.path.slice(file.path.lastIndexOf('/') + 1),
-          filepath: `site/${params.siteSkillId}/${file.path}`,
-          source: 'site',
-          mimeType: file.binary ? 'application/octet-stream' : 'text/plain',
-          bytes: Buffer.byteLength(file.content),
-          category: inferSkillFileCategory(file.path),
-          author: params.authorId,
-          content: file.content,
-          isBinary: file.binary,
+          updateOne: {
+            filter: { skillId, relativePath: file.path },
+            update: {
+              $set: {
+                file_id: randomUUID(),
+                filename: file.path.slice(file.path.lastIndexOf('/') + 1),
+                filepath: `site/${params.siteSkillId}/${file.path}`,
+                source: 'site',
+                mimeType: file.binary ? 'application/octet-stream' : 'text/plain',
+                bytes: Buffer.byteLength(file.content),
+                category: inferSkillFileCategory(file.path),
+                author: new mongoose.Types.ObjectId(params.authorId),
+                content: file.content,
+                isBinary: file.binary,
+              },
+            },
+            upsert: true,
+          },
         })),
       );
     }
+    await SkillFile.deleteMany({
+      skillId,
+      relativePath: { $nin: extras.map((file) => file.path) },
+    });
     return { _id: skillId };
   }
 
