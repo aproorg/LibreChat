@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { SITE_SKILL_DESCRIPTION_MAX, SITE_SKILL_SHARE_MAX_GROUPS } from 'librechat-data-provider';
+import { SITE_SKILL_SHARE_MAX_GROUPS } from 'librechat-data-provider';
 
 export type SiteSkillId = string & { readonly __brand: 'SiteSkillId' };
 
@@ -49,13 +49,13 @@ export type SiteGroup = z.infer<typeof siteGroupSchema>;
 export const siteSkillSummarySchema = z.object({
   id: siteSkillId,
   name: z.string(),
-  description: z.string().min(1).max(SITE_SKILL_DESCRIPTION_MAX),
+  description: z.string(),
   ownerId: z.string(),
   ownerDisplayName: z.string(),
-  visibility: z.enum(['draft', 'shared']),
+  visibility: z.string().optional(),
   sharing: siteSkillSharingSchema,
   sharedGroups: z.array(siteGroupSchema).optional(),
-  delivery: z.enum(['delivered', 'pending', 'failed']),
+  delivery: z.string().optional(),
   updatedAt: z.string(),
 });
 export type SiteSkill = z.infer<typeof siteSkillSummarySchema>;

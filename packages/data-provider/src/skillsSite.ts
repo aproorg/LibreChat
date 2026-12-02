@@ -56,5 +56,5 @@ export const siteSkillArgs = {
 };
 
 export function siteSkillUrl(siteUrl: string, id: string): string {
-  return `${siteUrl}/#/skill/${encodeURIComponent(id)}`;
+  return `${siteUrl.replace(/\/+$/, '')}/#/skill/${encodeURIComponent(id)}`;
 }
