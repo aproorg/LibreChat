@@ -1,3 +1,4 @@
+import { SITE_SKILL_TOOLS, siteSkillArgs } from 'librechat-data-provider';
 import type { Agents } from 'librechat-data-provider';
 
 const MAX_PREVIEW_CHARS = 16 * 1024;
@@ -8,7 +9,7 @@ const MAX_DESCRIPTION_CHARS = 1024;
 const MAX_TOOL_NAME_CHARS = 256;
 
 export interface ApprovalPreview {
-  kind: 'command' | 'create' | 'edit' | 'generic';
+  kind: 'command' | 'create' | 'edit' | 'skill_update' | 'generic';
   toolName: string;
   description?: string;
   target?: string;
@@ -132,6 +133,13 @@ export function buildApprovalPreview(
     kind = 'edit';
     target = stringField(parsed, 'path', 'file_path') || undefined;
     rawBody = stringifyArguments(parsed.edits ?? parsed);
+  } else if (request.name === SITE_SKILL_TOOLS.update) {
+    const update = siteSkillArgs[SITE_SKILL_TOOLS.update].safeParse(parsed);
+    if (update.success) {
+      kind = 'skill_update';
+      target = update.data.name;
+      rawBody = update.data.folder;
+    }
   }
 
   const totalBudget = Math.max(0, maxChars);

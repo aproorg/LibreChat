@@ -1,6 +1,50 @@
 import { buildApprovalPreview, buildApprovalPreviews } from '../preview';
 
 describe('buildApprovalPreview', () => {
+  describe('skills_site_update', () => {
+    const update = (args: unknown) =>
+      buildApprovalPreview({
+        name: 'skills_site_update',
+        source: 'librechat_code',
+        tool_call_id: 'call-1',
+        arguments: args as Record<string, unknown>,
+      });
+
+    test('names the skill and the folder instead of dumping JSON', () => {
+      expect(update({ id: 's1', name: 'Release notes', folder: '/mnt/data/notes' })).toMatchObject({
+        kind: 'skill_update',
+        target: 'Release notes',
+        body: '/mnt/data/notes',
+        truncated: false,
+      });
+    });
+
+    test('reads JSON-string arguments too', () => {
+      expect(update(JSON.stringify({ id: 's1', name: 'N', folder: 'f' })).kind).toBe(
+        'skill_update',
+      );
+    });
+
+    test.each([
+      ['missing folder', { id: 's1', name: 'N' }],
+      ['empty name', { id: 's1', name: '', folder: 'f' }],
+      ['non-string folder', { id: 's1', name: 'N', folder: 3 }],
+    ])('falls back to the JSON preview on %s', (_label, args) => {
+      const preview = update(args);
+      expect(preview.kind).toBe('generic');
+      expect(JSON.parse(preview.body)).toEqual(args);
+    });
+
+    test('other site tools keep the JSON preview', () => {
+      const preview = buildApprovalPreview({
+        name: 'skills_site_share',
+        tool_call_id: 'call-1',
+        arguments: { id: 's1', name: 'N', sharing: { level: 'everyone' } },
+      });
+      expect(preview.kind).toBe('generic');
+    });
+  });
+
   test('shows named action arguments instead of an empty command', () => {
     const preview = buildApprovalPreview({
       name: 'bash_tool',
