@@ -2460,6 +2460,8 @@
   "com_ui_skill_new_file": "New File",
   "com_ui_skill_new_folder": "New Folder",
   "com_ui_skill_no_edit_permission": "You don't have permission to edit this skill",
+  "com_ui_skill_site_badge": "Skills site",
+  "com_ui_skill_site_readonly_note": "This skill is a read-only copy from the skills site. Edit it there; the copy refreshes the next time it is used.",
   "com_ui_skill_no_selection": "Select a skill",
   "com_ui_skill_no_selection_desc": "Choose a skill from the sidebar to view its details.",
   "com_ui_skill_not_found": "Skill not found",
