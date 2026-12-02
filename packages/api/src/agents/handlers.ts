@@ -434,10 +434,10 @@ export interface ToolExecuteOptions {
     source?: 'inline' | 'github' | 'notion' | 'deployment';
     disableModelInvocation?: boolean;
   } | null>;
-  /** Skills-site access for the signed-in person; `getClient` is null when the site is not configured. */
+  /** Skills-site access for the signed-in person; `siteSkills` is absent when the site is not configured. */
   siteSkills?: {
     siteUrl: string;
-    getClient: (req: ServerRequest) => SiteSkillClient | null;
+    getClient: (req: ServerRequest) => SiteSkillClient;
   };
   /** Creates a skill from a tool-authored SKILL.md body. */
   createSkill?: (data: {
@@ -2802,10 +2802,10 @@ async function handleSiteSkillCall(
   options: ToolExecuteOptions,
   req: ServerRequest | undefined,
 ): Promise<ToolExecuteResult> {
-  const client = req ? options.siteSkills?.getClient(req) : null;
-  if (!client || !options.siteSkills) {
+  if (!req || !options.siteSkills) {
     return errorResult(tc, 'The skills site is not configured.');
   }
+  const client = options.siteSkills.getClient(req);
   const content = await handleSiteSkillToolCall({
     name,
     args: tc.args,

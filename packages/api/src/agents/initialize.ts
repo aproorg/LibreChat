@@ -66,10 +66,12 @@ import type { RepositoryInstructionSource } from '../code/instructions';
 import type { TextContentFragment } from '../protection/types';
 import type { CheckAccessParams } from '../middleware/access';
 import type { MCPToolAlias } from '~/tools/classification';
+import type { OpenIDRequest } from '~/auth/openid/types';
 import type { AgentExecutionContext } from './runtime';
 import type { Access } from '~/access';
 import {
   injectSkillCatalog,
+  readSkillsSiteConfig,
   resolveSkillCatalog,
   resolveManualSkills,
   resolveAlwaysApplySkills,
@@ -2447,13 +2449,22 @@ export async function initializeAgent(
    * can write `skills/{skillName}/SKILL.md` needs the tool bound at init to
    * invoke what it creates later in the same conversation.
    */
-  if ((accessibleSkillIds && accessibleSkillIds.length > 0) || skillAuthoringAvailable) {
+  const { SKILLS_API_URL, SKILLS_SITE_URL } = process.env;
+  const siteSkillsAvailable =
+    readSkillsSiteConfig({ SKILLS_API_URL, SKILLS_SITE_URL }) != null &&
+    Boolean((params.req as OpenIDRequest | undefined)?.session?.openidTokens);
+  if (
+    (accessibleSkillIds && accessibleSkillIds.length > 0) ||
+    skillAuthoringAvailable ||
+    siteSkillsAvailable
+  ) {
     const skillResult = await injectSkillCatalog({
       agent,
       toolDefinitions,
       toolRegistry,
       accessibleSkillIds: accessibleSkillIds ?? [],
       skillAuthoringAvailable,
+      siteSkillsAvailable,
       contextWindowTokens: Number(agentMaxContextTokens) || 200_000,
       listSkillsByAccess: db?.listSkillsByAccess,
       codeEnvAvailable: effectiveCodeEnvAvailable,

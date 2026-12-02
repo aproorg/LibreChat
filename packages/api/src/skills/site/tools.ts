@@ -1,4 +1,9 @@
-import { SITE_SKILL_TOOLS, siteSkillArgs, siteSkillUrl } from 'librechat-data-provider';
+import {
+  SITE_SKILL_TOOLS,
+  SITE_SKILL_SEARCH_MAX_QUERY,
+  siteSkillArgs,
+  siteSkillUrl,
+} from 'librechat-data-provider';
 import type { LCTool } from '@librechat/agents';
 import type { SiteSkill, SiteSkillResult, SiteSkillErrorCode } from './contracts';
 import type { createSkillsSiteClient } from './client';
@@ -36,7 +41,7 @@ const SEARCH_DEF: LCTool = Object.freeze({
       q: {
         type: 'string',
         minLength: 1,
-        maxLength: 200,
+        maxLength: SITE_SKILL_SEARCH_MAX_QUERY,
         description: 'Words to look for, such as "offers" or "pricing".',
       },
     },
