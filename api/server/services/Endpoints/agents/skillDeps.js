@@ -389,7 +389,27 @@ const skillToolDeps = {
   /** Runs a bash command in the code sandbox; `skills_site_save` reads its folder through it. */
   execSandboxCommand,
   siteSkills: skillsSiteConfig
-    ? { siteUrl: skillsSiteConfig.siteUrl, getClient: getSiteSkillClient }
+    ? {
+        siteUrl: skillsSiteConfig.siteUrl,
+        getClient: getSiteSkillClient,
+        copy: {
+          canViewSkill: ({ req, skillId }) =>
+            checkPermission({
+              userId: req.user.id,
+              role: req.user.role,
+              resourceType: ResourceType.SKILL,
+              resourceId: skillId,
+              requiredPermission: PermissionBits.VIEW,
+            }),
+          deps: {
+            findSiteSkillCopy: db.findSiteSkillCopy,
+            upsertSiteSkillCopy: db.upsertSiteSkillCopy,
+            findFeedSkillBySiteId: db.findFeedSkillBySiteId,
+            getUserById: db.getUserById,
+            updateUser: db.updateUser,
+          },
+        },
+      }
     : undefined,
 };
 

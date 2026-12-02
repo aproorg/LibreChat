@@ -65,6 +65,21 @@ const READ_DEF: LCTool = Object.freeze({
   }) as LCTool['parameters'],
 }) as LCTool;
 
+const ACTIVATE_DEF: LCTool = Object.freeze({
+  name: SITE_SKILL_TOOLS.activate,
+  toolType: 'builtin',
+  description:
+    "Turn one skill from the skills site on, so it is in the person's skill list in every new chat. Pass the id and name exactly as a search returned them.",
+  parameters: Object.freeze({
+    type: 'object',
+    properties: {
+      id: { type: 'string', minLength: 1, description: 'The skill id from a search result.' },
+      name: { type: 'string', minLength: 1, description: 'The skill name from the same result.' },
+    },
+    required: ['id', 'name'],
+  }) as LCTool['parameters'],
+}) as LCTool;
+
 const SAVE_DEF: LCTool = Object.freeze({
   name: SITE_SKILL_TOOLS.save,
   toolType: 'builtin',
@@ -103,6 +118,10 @@ const UPDATE_DEF: LCTool = Object.freeze({
   }) as LCTool['parameters'],
 }) as LCTool;
 
+export function getSiteSkillActivateToolDefinition(): LCTool {
+  return ACTIVATE_DEF;
+}
+
 export function getSiteSkillSaveToolDefinition(): LCTool {
   return SAVE_DEF;
 }
@@ -121,6 +140,8 @@ export const HINTS: Record<SiteSkillErrorCode, string> = {
   not_found: 'No such skill. Search again and use the id and name from a result.',
   name_taken_own: 'The person already has a skill with this name.',
   name_taken_other: 'Another person already has a skill with this name.',
+  name_taken_chat:
+    'The person already has a chat skill with this name. Rename or delete that skill, then turn this one on again.',
   refused: 'The skills site refused the files.',
   too_large: 'The skill is too large for the skills site.',
   folder_unreadable: 'The folder could not be read.',

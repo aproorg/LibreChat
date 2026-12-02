@@ -357,3 +357,121 @@ describe('site skill share, versions and restore through the tool-execute handle
     expect(sent[1].data).toEqual({ versionId: 'v1' });
   });
 });
+
+describe('site skill activate through the tool-execute handler', () => {
+  const full = { ...summary, files: [{ path: 'SKILL.md', content: 'body', binary: false }] };
+  const call = {
+    id: 't1',
+    name: 'skills_site_activate',
+    args: { id: 'u1~offers', name: 'offers' },
+  };
+
+  // Tool approval and code execution are both off: activate needs neither.
+  const run = async (withCopy: boolean) => {
+    const request = jest.fn(async () => ({ status: 200, data: full }));
+    const upsert = jest.fn(async (_p: { authorId: string; siteSkillId: string }) => ({
+      _id: 'copy-1',
+    }));
+    const updateUser = jest.fn(async (_id: string, _data: unknown) => null);
+    const canView = jest.fn(async () => true);
+    const handler = createToolExecuteHandler({
+      loadTools: jest.fn(async () => ({
+        loadedTools: [] as never[],
+        configurable: { req: person('u1'), codeEnvAvailable: false },
+      })),
+      siteSkills: {
+        siteUrl: SITE,
+        getClient: () =>
+          createSkillsSiteClient({
+            apiUrl: API,
+            http: { request } as never,
+            getIdToken: async () => 'id-token-una',
+          }),
+        copy: withCopy
+          ? {
+              canViewSkill: canView,
+              deps: {
+                findSiteSkillCopy: async () => null,
+                upsertSiteSkillCopy: upsert,
+                findFeedSkillBySiteId: async () => null,
+                getUserById: async () => ({ skillStates: { other: false } }),
+                updateUser,
+              },
+            }
+          : undefined,
+      },
+    });
+    const [result] = await new Promise<ToolExecuteResult[]>((resolve, reject) => {
+      handler.handle('on_tool_execute', {
+        toolCalls: [call],
+        resolve,
+        reject,
+      } as ToolExecuteBatchRequest);
+    });
+    return { result, request, upsert, updateUser };
+  };
+
+  it('copies the site skill for the signed-in person and turns it on, with no approval or code env', async () => {
+    const { result, upsert, updateUser } = await run(true);
+    expect(result.status).toBe('success');
+    expect(JSON.parse(result.content as string)).toMatchObject({
+      ok: true,
+      skill: { id: 'u1~offers', active: true },
+    });
+    expect(upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ authorId: 'u1', siteSkillId: 'u1~offers' }),
+    );
+    expect(updateUser).toHaveBeenCalledWith('u1', {
+      skillStates: { other: false, 'copy-1': true },
+    });
+  });
+
+  it('returns an error result, without calling the site, when the copy store is not wired', async () => {
+    const { result, request } = await run(false);
+    expect(result.status).toBe('error');
+    expect(request).not.toHaveBeenCalled();
+  });
+});
+
+describe('site skill versions with tool approval off', () => {
+  it('still reaches GET /skills/{id}/versions and returns ok', async () => {
+    const full = { ...summary, files: [{ path: 'SKILL.md', content: 'old', binary: false }] };
+    const versions = [
+      { id: 'v1', savedAt: '2026-11-30T10:00:00Z', savedByDisplayName: 'Una', cause: 'save' },
+    ];
+    const replies: unknown[] = [full, versions];
+    const request = jest.fn(async (_c: { method: string; url: string }) => ({
+      status: 200,
+      data: replies.shift(),
+    }));
+    const handler = createToolExecuteHandler({
+      loadTools: jest.fn(async () => ({
+        loadedTools: [] as never[],
+        configurable: { req: person('u1', {}), codeEnvAvailable: false },
+      })),
+      siteSkills: {
+        siteUrl: SITE,
+        getClient: () =>
+          createSkillsSiteClient({
+            apiUrl: API,
+            http: { request } as never,
+            getIdToken: async () => 'id-token-una',
+          }),
+      },
+    });
+    const [result] = await new Promise<ToolExecuteResult[]>((resolve, reject) => {
+      handler.handle('on_tool_execute', {
+        toolCalls: [
+          { id: 't1', name: 'skills_site_versions', args: { id: 'u1~offers', name: 'offers' } },
+        ],
+        resolve,
+        reject,
+      } as ToolExecuteBatchRequest);
+    });
+    expect(JSON.parse(result.content as string)).toEqual({ ok: true, versions });
+    expect(request.mock.calls[1][0]).toMatchObject({
+      method: 'GET',
+      url: `${API}/skills/${encodeURIComponent('u1~offers')}/versions`,
+    });
+  });
+});

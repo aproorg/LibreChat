@@ -53,7 +53,7 @@ import type {
   BackgroundToolWakeupRegistration,
   PendingBackgroundCompletionControls,
 } from './backgroundCompletion';
-import type { SiteSkillClient, SiteSkillReadToolName } from '~/skills/site';
+import type { SiteSkillClient, SiteSkillCopyDeps, SiteSkillReadToolName } from '~/skills/site';
 import type { SkillFileRecord, PrimeSkillFilesResult } from './skillFiles';
 import type { ArtifactDeliveryFailure } from '~/files/code';
 import type { BackgroundToolResultState } from './harvest';
@@ -106,6 +106,7 @@ import {
 import {
   isSiteSkillReadTool,
   handleSiteSkillToolCall,
+  activateSiteSkill,
   handleSiteSkillSave,
   handleSiteSkillUpdate,
   handleSiteSkillShare,
@@ -450,6 +451,11 @@ export interface ToolExecuteOptions {
   siteSkills?: {
     siteUrl: string;
     getClient: (req: ServerRequest) => SiteSkillClient;
+    /** Stores and turns on chat-side copies of site skills; absent means `skills_site_activate` cannot run. */
+    copy?: {
+      deps: SiteSkillCopyDeps;
+      canViewSkill: (params: { req: ServerRequest; skillId: string }) => Promise<boolean>;
+    };
   };
   /** Creates a skill from a tool-authored SKILL.md body. */
   createSkill?: (data: {
@@ -2845,6 +2851,27 @@ const SITE_SKILL_MANAGE_HANDLERS: Record<string, typeof handleSiteSkillShare> = 
   [SITE_SKILL_TOOLS.versions]: handleSiteSkillVersions,
   [SITE_SKILL_TOOLS.restore]: handleSiteSkillRestore,
 };
+
+async function handleSiteSkillActivateCall(
+  tc: ToolCallRequest,
+  options: ToolExecuteOptions,
+  req: ServerRequest | undefined,
+): Promise<ToolExecuteResult> {
+  const siteSkills = options.siteSkills;
+  if (!req?.user?.id || !siteSkills?.copy) {
+    return errorResult(tc, 'The skills site is not configured.');
+  }
+  const { deps, canViewSkill } = siteSkills.copy;
+  const content = await activateSiteSkill({
+    args: tc.args,
+    client: siteSkills.getClient(req),
+    siteUrl: siteSkills.siteUrl,
+    userId: req.user.id,
+    canView: (skillId) => canViewSkill({ req, skillId }),
+    deps,
+  });
+  return { toolCallId: tc.id, status: 'success', content };
+}
 
 async function handleSiteSkillManageCall(
   tc: ToolCallRequest,
@@ -7461,6 +7488,7 @@ export function createToolExecuteHandler(options: ToolExecuteOptions): EventHand
                     tc.name === SITE_SKILL_TOOLS.save ||
                     tc.name === SITE_SKILL_TOOLS.update ||
                     tc.name in SITE_SKILL_MANAGE_HANDLERS ||
+                    tc.name === SITE_SKILL_TOOLS.activate ||
                     tc.name === SEARCH_WORKSPACE_TOOL_NAME ||
                     tc.name === LIST_WORKSPACE_FILES_TOOL_NAME ||
                     isFileAuthoringCall
@@ -7504,6 +7532,8 @@ export function createToolExecuteHandler(options: ToolExecuteOptions): EventHand
                         handlerResult = await handleSiteSkillCall(tc, tc.name, options, req);
                       } else if (tc.name in SITE_SKILL_MANAGE_HANDLERS) {
                         handlerResult = await handleSiteSkillManageCall(tc, options, req);
+                      } else if (tc.name === SITE_SKILL_TOOLS.activate) {
+                        handlerResult = await handleSiteSkillActivateCall(tc, options, req);
                       } else if (
                         tc.name === SITE_SKILL_TOOLS.save ||
                         tc.name === SITE_SKILL_TOOLS.update

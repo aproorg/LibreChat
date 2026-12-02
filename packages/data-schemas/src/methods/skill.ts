@@ -1102,6 +1102,7 @@ export function createSkillMethods(
     authorId: Types.ObjectId | string;
     siteSkillId: string;
   }) => Promise<(ISkill & { _id: Types.ObjectId }) | null>;
+  findFeedSkillBySiteId: (siteSkillId: string) => Promise<{ _id: Types.ObjectId } | null>;
   upsertSiteSkillCopy: (params: UpsertSiteSkillCopyInput) => Promise<{ _id: Types.ObjectId }>;
   listSkillFiles: (
     skillId: Types.ObjectId | string,
@@ -1850,6 +1851,19 @@ export function createSkillMethods(
     return (doc as unknown as (ISkill & { _id: Types.ObjectId }) | null) ?? null;
   }
 
+  async function findFeedSkillBySiteId(
+    siteSkillId: string,
+  ): Promise<{ _id: Types.ObjectId } | null> {
+    const Skill = mongoose.models.Skill as Model<ISkillDocument>;
+    const doc = await Skill.findOne({
+      source: 'github',
+      'sourceMetadata.siteSkillId': siteSkillId,
+    })
+      .select('_id')
+      .lean();
+    return (doc as unknown as { _id: Types.ObjectId } | null) ?? null;
+  }
+
   async function upsertSiteSkillCopy(
     params: UpsertSiteSkillCopyInput,
   ): Promise<{ _id: Types.ObjectId }> {
@@ -2121,6 +2135,7 @@ export function createSkillMethods(
     findSkillBySourceIdentity,
     listSkillsBySource,
     findSiteSkillCopy,
+    findFeedSkillBySiteId,
     upsertSiteSkillCopy,
     listSkillFiles,
     upsertSkillFile,
