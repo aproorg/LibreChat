@@ -71,7 +71,6 @@ import type { AgentExecutionContext } from './runtime';
 import type { Access } from '~/access';
 import {
   injectSkillCatalog,
-  readSkillsSiteConfig,
   resolveSkillCatalog,
   resolveManualSkills,
   resolveAlwaysApplySkills,
@@ -933,6 +932,8 @@ export interface InitializeAgentParams {
   accessibleSkillIds?: import('mongoose').Types.ObjectId[];
   /** Whether skill file authoring should be exposed even before a user has viewable skills. */
   skillAuthoringAvailable?: boolean;
+  /** The deployment configures the skills site; the caller owns that decision. */
+  siteSkillsConfigured?: boolean;
   /** Whether the code execution environment is available (execute_code capability enabled) */
   codeEnvAvailable?: boolean;
   /**
@@ -2449,9 +2450,8 @@ export async function initializeAgent(
    * can write `skills/{skillName}/SKILL.md` needs the tool bound at init to
    * invoke what it creates later in the same conversation.
    */
-  const { SKILLS_API_URL, SKILLS_SITE_URL } = process.env;
   const siteSkillsAvailable =
-    readSkillsSiteConfig({ SKILLS_API_URL, SKILLS_SITE_URL }) != null &&
+    params.siteSkillsConfigured === true &&
     Boolean((params.req as OpenIDRequest | undefined)?.session?.openidTokens);
   if (
     (accessibleSkillIds && accessibleSkillIds.length > 0) ||

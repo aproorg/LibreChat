@@ -50,6 +50,7 @@ jest.mock('~/server/services/ToolService', () => ({
 jest.mock('./skillDeps', () => ({
   canAuthorSkillFiles: (...args) => mockCanAuthorSkillFiles(...args),
   getSkillDbMethods: () => mockGetSkillDbMethods(),
+  getSkillToolDeps: () => ({}),
 }));
 
 jest.mock('~/models', () => ({

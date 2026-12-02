@@ -48,7 +48,6 @@ import type { ServerRequest } from '~/types';
 import type { InitializeAgentDbMethods } from './initialize';
 import { initializeAgent } from './initialize';
 
-const SITE_ENV = { SKILLS_API_URL: 'https://api.example.test', SKILLS_SITE_URL: 'https://s.test' };
 const SITE_TOOL_NAMES = [SITE_SKILL_TOOLS.search, SITE_SKILL_TOOLS.read];
 
 function build(session?: Record<string, unknown>) {
@@ -84,7 +83,9 @@ function build(session?: Record<string, unknown>) {
     getToolFilesByIds: jest.fn().mockResolvedValue([]),
     listSkillsByAccess: jest.fn().mockResolvedValue({ skills: [], has_more: false, after: null }),
   };
-  const run = (extra: { accessibleSkillIds?: Types.ObjectId[] } = {}) =>
+  const run = (
+    extra: { accessibleSkillIds?: Types.ObjectId[]; siteSkillsConfigured?: boolean } = {},
+  ) =>
     initializeAgent(
       {
         req,
@@ -105,33 +106,27 @@ const namesOf = (result: Awaited<ReturnType<typeof initializeAgent>>) =>
   result.toolDefinitions?.map((d) => d.name) ?? [];
 
 describe('initializeAgent — skills-site tools', () => {
-  const saved = { ...process.env };
   beforeEach(() => {
     jest.clearAllMocks();
-    delete process.env.SKILLS_API_URL;
-    delete process.env.SKILLS_SITE_URL;
-  });
-  afterAll(() => {
-    process.env = saved;
   });
 
   it('offers the site tools on a run with no accessible skills and no authoring', async () => {
-    Object.assign(process.env, SITE_ENV);
-    const result = await build({ openidTokens: { accessToken: 'a' } }).run();
+    const result = await build({ openidTokens: { accessToken: 'a' } }).run({
+      siteSkillsConfigured: true,
+    });
     expect(namesOf(result)).toEqual(expect.arrayContaining(SITE_TOOL_NAMES));
   });
 
   it('offers the site tools next to the catalog when skills are accessible', async () => {
-    Object.assign(process.env, SITE_ENV);
     const result = await build({ openidTokens: { accessToken: 'a' } }).run({
       accessibleSkillIds: [new Types.ObjectId()],
+      siteSkillsConfigured: true,
     });
     expect(namesOf(result)).toEqual(expect.arrayContaining(SITE_TOOL_NAMES));
   });
 
   it('withholds the site tools when the request has no OpenID session token', async () => {
-    Object.assign(process.env, SITE_ENV);
-    const result = await build({}).run();
+    const result = await build({}).run({ siteSkillsConfigured: true });
     expect(namesOf(result)).not.toContain(SITE_SKILL_TOOLS.search);
     expect(namesOf(result)).not.toContain(SITE_SKILL_TOOLS.read);
   });
