@@ -1,0 +1,189 @@
+import { useMemo } from 'react';
+import { ScrollText } from 'lucide-react';
+import type { PartMetadata } from 'librechat-data-provider';
+import ProgressText from '~/components/Chat/Messages/Content/ProgressText';
+import { toolPanelSpacingClassName } from '../disclosure';
+import useToolCallState from './useToolCallState';
+import parseJsonField from './parseJsonField';
+import { TOOL_ROW_CLASSES } from '../rows';
+import { useLocalize } from '~/hooks';
+import { cn } from '~/utils';
+
+const SEARCH_CAP = 25;
+const KINDS: Record<string, 'search' | 'read'> = {
+  skills_site_search: 'search',
+  skills_site_read: 'read',
+};
+const ERROR_KEYS: Record<string, string> = {
+  login_expired: 'com_ui_site_skill_error_login_expired',
+  not_allowed: 'com_ui_site_skill_error_not_allowed',
+  not_found: 'com_ui_site_skill_error_not_found',
+};
+
+type CardSkill = { name: string; url?: string; sharingLevel?: string };
+type CardResult = { skills: CardSkill[] } | { errorCode: string };
+
+function isHttpUrl(value: unknown): value is string {
+  return typeof value === 'string' && /^https?:\/\//i.test(value);
+}
+
+function toCardSkill(raw: unknown): CardSkill | null {
+  if (typeof raw !== 'object' || raw === null) {
+    return null;
+  }
+  const { name, url, sharing } = raw as Record<string, unknown>;
+  if (typeof name !== 'string') {
+    return null;
+  }
+  const level = (sharing as { level?: unknown } | undefined)?.level;
+  return {
+    name,
+    url: isHttpUrl(url) ? url : undefined,
+    sharingLevel: typeof level === 'string' ? level : undefined,
+  };
+}
+
+function parseOutput(output: string): CardResult | null {
+  if (!output) {
+    return null;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(output);
+  } catch {
+    return { errorCode: 'unparsed' };
+  }
+  if (typeof parsed !== 'object' || parsed === null) {
+    return { errorCode: 'unparsed' };
+  }
+  const body = parsed as { ok?: unknown; code?: unknown; skills?: unknown; skill?: unknown };
+  if (body.ok !== true) {
+    return { errorCode: typeof body.code === 'string' ? body.code : 'unparsed' };
+  }
+  const raw = Array.isArray(body.skills) ? body.skills : [body.skill];
+  return { skills: raw.map(toCardSkill).filter((s): s is CardSkill => s !== null) };
+}
+
+export default function SiteSkillCall({
+  toolName,
+  isSubmitting,
+  runStepStatus,
+  runStepDurationMs,
+  initialProgress = 0.1,
+  args,
+  output = '',
+  onExpand,
+}: {
+  toolName: string;
+  initialProgress: number;
+  isSubmitting: boolean;
+  runStepStatus?: PartMetadata['runStepStatus'];
+  runStepDurationMs?: PartMetadata['runStepDurationMs'];
+  args?: string | Record<string, unknown>;
+  output?: string;
+  onExpand?: () => void;
+}) {
+  const localize = useLocalize();
+  const skillName = useMemo(() => parseJsonField(args, 'name'), [args]);
+  const result = useMemo(() => parseOutput(output), [output]);
+  const errorCode = result && 'errorCode' in result ? result.errorCode : null;
+
+  const { showCode, toggleCode, expandStyle, expandRef, phase, hasOutput } = useToolCallState({
+    initialProgress,
+    isSubmitting,
+    output,
+    hasInput: !!skillName,
+    onExpand,
+    runStepStatus,
+    extraError: errorCode != null,
+  });
+
+  const kind = KINDS[toolName] ?? null;
+  const runningText = kind
+    ? localize(`com_ui_site_skill_${kind}_running` as 'com_ui_site_skill_search_running', {
+        0: skillName,
+      })
+    : localize('com_ui_site_skill_default');
+  const doneText = kind
+    ? localize(`com_ui_site_skill_${kind}_finished` as 'com_ui_site_skill_search_finished', {
+        0: skillName,
+      })
+    : localize('com_ui_site_skill_default');
+  const errorText =
+    errorCode != null
+      ? localize((ERROR_KEYS[errorCode] ?? 'com_ui_site_skill_error_generic') as 'com_ui_cancelled')
+      : null;
+  const skills = result && 'skills' in result ? result.skills : [];
+
+  return (
+    <>
+      <div className={TOOL_ROW_CLASSES}>
+        <ProgressText
+          phase={phase}
+          onClick={toggleCode}
+          inProgressText={runningText}
+          finishedText={
+            phase === 'cancelled' ? localize('com_ui_cancelled') : (errorText ?? doneText)
+          }
+          durationMs={runStepDurationMs}
+          icon={
+            <ScrollText
+              className={cn(
+                'size-4 shrink-0 text-text-secondary',
+                phase === 'running' && 'animate-pulse',
+              )}
+              aria-hidden="true"
+            />
+          }
+          hasInput={!!skillName || hasOutput}
+          isExpanded={showCode}
+        />
+      </div>
+      <div style={expandStyle}>
+        <div className="overflow-hidden" ref={expandRef}>
+          {result && !errorCode && (
+            <div
+              className={cn(
+                toolPanelSpacingClassName,
+                'overflow-hidden rounded-lg border border-border-light bg-surface-secondary p-4 text-xs text-text-primary',
+              )}
+            >
+              {skills.length === 0 && <div>{localize('com_ui_site_skill_empty')}</div>}
+              <ul className="space-y-1.5">
+                {skills.map((skill, i) => (
+                  <li key={`${skill.name}-${i}`} className="flex items-center gap-2">
+                    <span data-testid="site-skill-name" className="font-medium">
+                      {skill.name}
+                    </span>
+                    {skill.sharingLevel && (
+                      <span className="text-text-secondary">
+                        {localize(
+                          `com_ui_site_skill_sharing_${skill.sharingLevel}` as 'com_ui_cancelled',
+                        )}
+                      </span>
+                    )}
+                    {skill.url && (
+                      <a
+                        href={skill.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="ml-auto text-text-secondary underline"
+                      >
+                        {localize('com_ui_site_skill_open')}
+                      </a>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              {kind === 'search' && skills.length >= SEARCH_CAP && (
+                <div className="mt-2 text-text-secondary">
+                  {localize('com_ui_site_skill_capped', { 0: SEARCH_CAP })}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}

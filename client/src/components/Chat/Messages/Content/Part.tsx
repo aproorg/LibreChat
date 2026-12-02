@@ -3,6 +3,7 @@ import {
   Tools,
   Constants,
   ContentTypes,
+  SITE_SKILL_TOOLS,
   ToolCallTypes,
   imageGenTools,
   isImageVisionTool,
@@ -36,6 +37,7 @@ import { getAskUserQuestionPart } from '~/utils/approval';
 import AskUserQuestionCall from './AskUserQuestionCall';
 import { isBashProgrammaticToolCall } from './routing';
 import { isError } from './ToolOutput/OutputRenderer';
+import SiteSkillCall from './Parts/SiteSkillCall';
 import { useMessageContext } from '~/Providers';
 import { ErrorMessage } from './MessageContent';
 import ElicitationForm from './ElicitationForm';
@@ -48,6 +50,8 @@ import Container from './Container';
 import WebSearch from './WebSearch';
 import ToolCall from './ToolCall';
 import Image from './Image';
+
+const siteSkillToolNames = Object.values(SITE_SKILL_TOOLS);
 
 const isFailedImageCall = (
   output: string | null | undefined,
@@ -317,6 +321,19 @@ const Part = memo(function Part({
               hideAttachments={hideAttachments}
               onExpand={onToolExpand}
               toolCallId={toolCallId}
+            />
+          );
+        } else if ((siteSkillToolNames as readonly string[]).includes(toolCall.name ?? '')) {
+          return (
+            <SiteSkillCall
+              toolName={toolCall.name ?? ''}
+              args={toolCall.args}
+              output={toolCall.output ?? ''}
+              initialProgress={toolCall.progress ?? 0.1}
+              isSubmitting={isSubmitting}
+              runStepStatus={toolCall.runStepStatus}
+              runStepDurationMs={toolCall.runStepDurationMs}
+              onExpand={onToolExpand}
             />
           );
         } else if (toolCall.name === 'skill') {
