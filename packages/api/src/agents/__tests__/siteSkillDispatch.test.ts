@@ -1,3 +1,4 @@
+import { Types } from 'mongoose';
 import type {
   ToolCallRequest,
   ToolExecuteBatchRequest,
@@ -372,7 +373,7 @@ describe('site skill activate through the tool-execute handler', () => {
     const upsert = jest.fn(async (_p: { authorId: string; siteSkillId: string }) => ({
       _id: 'copy-1',
     }));
-    const setSkillState = jest.fn(async () => true);
+    const setSkillState = jest.fn(async () => ({ ok: true as const }));
     const canView = jest.fn(async () => true);
     const handler = createToolExecuteHandler({
       loadTools: jest.fn(async () => ({
@@ -470,5 +471,114 @@ describe('site skill versions with tool approval off', () => {
       method: 'GET',
       url: `${API}/skills/${encodeURIComponent('u1~offers')}/versions`,
     });
+  });
+});
+
+describe('site skill refresh on use through the tool-execute handler', () => {
+  type StoredSkill = {
+    _id: string;
+    name: string;
+    description: string;
+    body: string;
+    source: string;
+    sourceMetadata: Record<string, unknown>;
+    fileCount: number;
+  };
+  const stored = (over: Partial<StoredSkill> = {}): StoredSkill => ({
+    _id: 'copy-1',
+    name: 'offers',
+    description: 'Use for offers',
+    body: 'OLD body',
+    source: 'site',
+    sourceMetadata: { siteSkillId: 'u1~offers', siteUpdatedAt: '2026-12-01T00:00:00Z' },
+    fileCount: 0,
+    ...over,
+  });
+  const newer = {
+    ...summary,
+    updatedAt: '2026-12-02T00:00:00Z',
+    files: [{ path: 'SKILL.md', content: 'NEW body', binary: false }],
+  };
+
+  const run = async (initial: StoredSkill, toolCall: ToolCallRequest) => {
+    let current = initial;
+    const request = jest.fn(async () => ({ status: 200, data: newer }));
+    const upsert = jest.fn(async () => {
+      current = { ...current, body: 'NEW body' };
+      return { _id: current._id };
+    });
+    const handler = createToolExecuteHandler({
+      loadTools: jest.fn(async () => ({
+        loadedTools: [] as never[],
+        configurable: {
+          req: person('u1'),
+          accessibleSkillIds: [new Types.ObjectId()],
+          codeEnvAvailable: false,
+        },
+      })),
+      getSkillByName: jest.fn(async () => current) as never,
+      getSkillFileByPath: jest.fn(async () => null) as never,
+      siteSkills: {
+        siteUrl: SITE,
+        getClient: () =>
+          createSkillsSiteClient({
+            apiUrl: API,
+            http: { request } as never,
+            getIdToken: async () => 'id-token-una',
+          }),
+        copy: {
+          canViewSkill: async () => true,
+          deps: {
+            findSiteSkillCopy: async () => ({ _id: current._id }),
+            upsertSiteSkillCopy: upsert,
+            findFeedSkillBySiteId: async () => null,
+            setSkillState: async () => ({ ok: true as const }),
+          },
+        },
+      },
+    });
+    const [result] = await new Promise<ToolExecuteResult[]>((resolve, reject) => {
+      handler.handle('on_tool_execute', {
+        toolCalls: [toolCall],
+        resolve,
+        reject,
+      } as ToolExecuteBatchRequest);
+    });
+    return { result, request, upsert };
+  };
+  const skillCall: ToolCallRequest = { id: 't1', name: 'skill', args: { skillName: 'offers' } };
+  const readCall: ToolCallRequest = {
+    id: 't2',
+    name: 'read_file',
+    args: { path: 'offers/SKILL.md' },
+  };
+
+  it('serves the new body when the site copy is older than the site', async () => {
+    const { result, upsert } = await run(stored(), skillCall);
+    expect(upsert).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(result)).toContain('NEW body');
+    expect(JSON.stringify(result)).not.toContain('OLD body');
+  });
+
+  it('reads the new SKILL.md through read_file after a site edit', async () => {
+    const { result, upsert } = await run(stored(), readCall);
+    expect(upsert).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(result)).toContain('NEW body');
+  });
+
+  it.each([
+    ['github', { source: 'github' }],
+    ['inline', { source: 'inline', sourceMetadata: {} }],
+  ])('makes no site call for a %s skill', async (_label, over) => {
+    const { result, request, upsert } = await run(stored(over), skillCall);
+    expect(request).not.toHaveBeenCalled();
+    expect(upsert).not.toHaveBeenCalled();
+    expect(JSON.stringify(result)).toContain('OLD body');
+  });
+
+  it('does not dispatch a tool named toString as a manage tool', async () => {
+    const { result, request } = await run(stored(), { id: 't3', name: 'toString', args: {} });
+    expect(request).not.toHaveBeenCalled();
+    expect(result.status).toBe('error');
   });
 });

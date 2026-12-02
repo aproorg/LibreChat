@@ -2875,6 +2875,24 @@ async function handleSiteSkillActivateCall(
   return { toolCallId: tc.id, status: 'success', content };
 }
 
+/** Looks the skill up again after a site copy was rewritten from a newer site edit. */
+async function refreshedSiteSkill<S extends { _id: unknown; source?: string } | null | undefined>(
+  skill: S,
+  lookup: () => Promise<S>,
+  options: ToolExecuteOptions,
+  req: ServerRequest | undefined,
+): Promise<S> {
+  const siteCopy = options.siteSkills?.copy;
+  if (!skill || skill.source !== 'site' || !siteCopy || !req?.user?.id) return skill;
+  const rewritten = await refreshSiteSkillCopy({
+    skill: skill as Parameters<typeof refreshSiteSkillCopy>[0]['skill'],
+    client: options.siteSkills!.getClient(req),
+    userId: req.user.id,
+    deps: siteCopy.deps,
+  });
+  return rewritten ? lookup() : skill;
+}
+
 async function handleSiteSkillManageCall(
   tc: ToolCallRequest,
   options: ToolExecuteOptions,
@@ -5184,7 +5202,8 @@ async function handleReadFileCall(
   const lookupAccessibleIds = primedIdString ? [new Types.ObjectId(primedIdString)] : accessibleIds;
   const lookupOptions: { preferUserInvocable?: boolean; preferModelInvocable?: boolean } =
     primedIdString ? {} : { preferModelInvocable: true };
-  let skill = await getSkillByName(skillName, lookupAccessibleIds, lookupOptions);
+  const lookup = () => getSkillByName(skillName, lookupAccessibleIds, lookupOptions);
+  let skill = await refreshedSiteSkill(await lookup(), lookup, options, req);
   if (!skill) {
     skill = await recoverAuthorSkill();
     if (!skill) {
@@ -5540,17 +5559,7 @@ async function handleSkillToolCall(
       lookupAccessibleIds,
       authoredIdString ? {} : { preferModelInvocable: true },
     );
-  let skill = await lookup();
-  const siteCopy = options.siteSkills?.copy;
-  if (skill?.source === 'site' && siteCopy && req?.user?.id) {
-    const rewritten = await refreshSiteSkillCopy({
-      skill,
-      client: options.siteSkills!.getClient(req),
-      userId: req.user.id,
-      deps: siteCopy.deps,
-    });
-    if (rewritten) skill = await lookup();
-  }
+  const skill = await refreshedSiteSkill(await lookup(), lookup, options, req);
 
   if (!skill) {
     return {
@@ -7501,7 +7510,7 @@ export function createToolExecuteHandler(options: ToolExecuteOptions): EventHand
                     isSiteSkillReadTool(tc.name) ||
                     tc.name === SITE_SKILL_TOOLS.save ||
                     tc.name === SITE_SKILL_TOOLS.update ||
-                    tc.name in SITE_SKILL_MANAGE_HANDLERS ||
+                    Object.prototype.hasOwnProperty.call(SITE_SKILL_MANAGE_HANDLERS, tc.name) ||
                     tc.name === SITE_SKILL_TOOLS.activate ||
                     tc.name === SEARCH_WORKSPACE_TOOL_NAME ||
                     tc.name === LIST_WORKSPACE_FILES_TOOL_NAME ||
@@ -7544,7 +7553,9 @@ export function createToolExecuteHandler(options: ToolExecuteOptions): EventHand
                         );
                       } else if (isSiteSkillReadTool(tc.name)) {
                         handlerResult = await handleSiteSkillCall(tc, tc.name, options, req);
-                      } else if (tc.name in SITE_SKILL_MANAGE_HANDLERS) {
+                      } else if (
+                        Object.prototype.hasOwnProperty.call(SITE_SKILL_MANAGE_HANDLERS, tc.name)
+                      ) {
                         handlerResult = await handleSiteSkillManageCall(tc, options, req);
                       } else if (tc.name === SITE_SKILL_TOOLS.activate) {
                         handlerResult = await handleSiteSkillActivateCall(tc, options, req);

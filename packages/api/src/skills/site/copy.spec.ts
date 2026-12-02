@@ -1,5 +1,6 @@
 import mongoose, { Types } from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
+import { AUTH_USER_DOC_BY_ID_PREFIX } from 'librechat-data-provider';
 import { createMethods, createModels } from '@librechat/data-schemas';
 import type { AllMethods } from '@librechat/data-schemas';
 import type { SiteSkillCopyDeps } from './copy';
@@ -23,6 +24,7 @@ const site = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+const cache = { get: jest.fn(), delete: jest.fn() };
 let mongoServer: MongoMemoryServer;
 let methods: AllMethods;
 const userId = new Types.ObjectId();
@@ -31,14 +33,18 @@ beforeAll(async () => {
   mongoServer = await MongoMemoryServer.create();
   await mongoose.connect(mongoServer.getUri());
   createModels(mongoose);
-  methods = createMethods(mongoose);
+  process.env.AUTH_USER_CACHE_MODE = 'on';
+  methods = createMethods(mongoose, { getCache: (() => cache) as never });
   await mongoose.models.Skill.init();
 });
 afterAll(async () => {
+  delete process.env.AUTH_USER_CACHE_MODE;
   await mongoose.disconnect();
   await mongoServer.stop();
 });
 beforeEach(async () => {
+  cache.get.mockReset().mockResolvedValue(undefined);
+  cache.delete.mockReset().mockResolvedValue(true);
   await mongoose.connection.dropDatabase();
   await mongoose.models.Skill.init();
   await mongoose.models.User.create({
@@ -57,16 +63,11 @@ function setup(read: { status: number; data?: unknown }, canView = true) {
     getIdToken: async () => 'tok',
     http: { request } as never,
   });
-  const authCacheBusts = jest.fn();
   const deps: SiteSkillCopyDeps = {
     findSiteSkillCopy: methods.findSiteSkillCopy,
     upsertSiteSkillCopy: methods.upsertSiteSkillCopy,
     findFeedSkillBySiteId: methods.findFeedSkillBySiteId,
-    // data-schemas' setSkillState is what busts the auth user cache; the spy marks the call.
-    setSkillState: async (id, skillId, active, max) => {
-      authCacheBusts(id);
-      return methods.setSkillState(id, skillId, active, max);
-    },
+    setSkillState: methods.setSkillState,
   };
   const run = async (args: unknown = { id: 'u1~offers', name: 'offers', on: true }) =>
     JSON.parse(
@@ -79,7 +80,7 @@ function setup(read: { status: number; data?: unknown }, canView = true) {
         deps,
       }),
     );
-  return { run, request, authCacheBusts, deps, client };
+  return { run, request, deps, client };
 }
 
 const states = async () => {
@@ -93,12 +94,12 @@ const copies = () => mongoose.models.Skill.find({ source: 'site' }).lean();
 describe('activateSiteSkill', () => {
   // wrong version caught: storing the copy but never flipping skillStates, or flipping it without updateUser (stale auth cache)
   it('stores one copy and turns it on for the person (FR-12)', async () => {
-    const { run, authCacheBusts } = setup({ status: 200, data: site() });
+    const { run } = setup({ status: 200, data: site() });
     const result = await run();
     const [copy] = await copies();
     expect(result).toMatchObject({ ok: true, skill: { id: 'u1~offers', name: 'offers' } });
     expect(await states()).toEqual({ [String(copy._id)]: true });
-    expect(authCacheBusts).toHaveBeenCalledWith(userId.toString());
+    expect(cache.delete).toHaveBeenCalledWith(`${AUTH_USER_DOC_BY_ID_PREFIX}:${userId}`);
   });
 
   // wrong version caught: insert-per-call
@@ -223,6 +224,34 @@ describe('activateSiteSkill', () => {
     expect(await copies()).toHaveLength(1);
   });
 
+  // wrong version caught: turning off only one of the skills the person has for the site id
+  it('turns off both their copy and the visible feed skill for the site id', async () => {
+    const { run } = setup({ status: 200, data: site() });
+    await run();
+    const [copy] = await copies();
+    const feed = await mongoose.models.Skill.create({
+      name: 'offers-feed',
+      description: 'd',
+      body: SKILL_MD,
+      author: new Types.ObjectId(),
+      authorName: 'Feed',
+      source: 'github',
+      sourceMetadata: { siteSkillId: 'u1~offers' },
+    });
+    await mongoose.models.User.updateOne(
+      { _id: userId },
+      { $set: { [`skillStates.${feed._id}`]: true } },
+    );
+    await run({ id: 'u1~offers', name: 'offers', on: false });
+    expect(await states()).toEqual({ [String(copy._id)]: false, [String(feed._id)]: false });
+  });
+
+  // wrong version caught: a missing user reported as a full skill list
+  it('throws for a user that does not exist instead of answering skill_states_full', async () => {
+    await mongoose.models.User.deleteOne({ _id: userId });
+    await expect(setup({ status: 200, data: site() }).run()).rejects.toThrow();
+  });
+
   // wrong version caught: off that makes a copy just to turn it off
   it('answers ok and makes no copy when turning off a skill that was never turned on', async () => {
     const { run, request } = setup({ status: 200, data: site() });
@@ -306,6 +335,27 @@ describe('refreshSiteSkillCopy', () => {
   it('never refreshes a feed-mirrored skill', async () => {
     const skill = { ...(await stored()), source: 'github' };
     expect(await refresh({ status: 200, data: newer }, skill)).toBe(false);
+    expect((await load()).body).toContain('Body');
+  });
+
+  // wrong version caught: rewriting a same-site-id copy that belongs to a different skill row
+  it('leaves a skill that is not the own copy alone', async () => {
+    const skill = { ...(await stored()), _id: new Types.ObjectId() };
+    expect(await refresh({ status: 200, data: newer }, skill)).toBe(false);
+    expect((await load()).body).toContain('Body');
+  });
+
+  // wrong version caught: a name now taken by a chat skill failing the run
+  it('keeps the stored copy when the site name is now taken by a chat skill', async () => {
+    const skill = await stored();
+    await mongoose.models.Skill.create({
+      name: 'renamed',
+      description: 'mine',
+      body: 'x',
+      author: userId,
+      authorName: 'Una',
+    });
+    expect(await refresh({ status: 200, data: { ...newer, name: 'renamed' } }, skill)).toBe(false);
     expect((await load()).body).toContain('Body');
   });
 });

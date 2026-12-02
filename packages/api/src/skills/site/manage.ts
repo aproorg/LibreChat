@@ -96,15 +96,19 @@ const changed = (siteUrl: string, s: SiteSkillRead) => ({
 async function resolveGroups(client: SiteSkillClient, names: string[]) {
   const all = await client.groups();
   if (!all.ok) return failure(all.error.code);
-  const ids: string[] = [];
+  const ids = new Set<string>();
   const unknown: string[] = [];
   for (const wanted of names) {
     const hits = all.value.filter((g) => g.name === wanted);
-    if (hits.length === 1) ids.push(hits[0].id);
+    if (hits.length === 1) ids.add(hits[0].id);
     else unknown.push(wanted);
   }
-  if (unknown.length === 0) return ids;
-  return failure('unknown_group', `${HINTS.unknown_group} Unknown: ${unknown.join(', ')}`);
+  if (unknown.length === 0) return [...ids];
+  const existing = [...new Set(all.value.map((g) => g.name))].join(', ');
+  return failure(
+    'unknown_group',
+    `${HINTS.unknown_group} Unknown: ${unknown.join(', ')}. Existing groups: ${existing}`,
+  );
 }
 
 /** Resolves group names to ids once the id and name agree; runs only after approval. */

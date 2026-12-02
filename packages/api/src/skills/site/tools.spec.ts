@@ -2,7 +2,9 @@ import { Types } from 'mongoose';
 import { SITE_SKILL_TOOLS, SITE_SKILL_SEARCH_MAX_QUERY } from 'librechat-data-provider';
 import type { Agent } from 'librechat-data-provider';
 import {
+  HINTS,
   readSkillsSiteConfig,
+  getSiteSkillActivateToolDefinition,
   handleSiteSkillSave,
   handleSiteSkillUpdate,
   handleSiteSkillToolCall,
@@ -74,6 +76,17 @@ describe('getSiteSkillToolDefinitions', () => {
       properties: { q: { type: 'string', minLength: 1, maxLength: SITE_SKILL_SEARCH_MAX_QUERY } },
     });
     expect(read.parameters).toMatchObject({ required: ['id', 'name'] });
+  });
+});
+
+describe('activate and error hints', () => {
+  it('requires id, name and on in the activate definition', () => {
+    expect(getSiteSkillActivateToolDefinition().parameters?.required).toEqual(['id', 'name', 'on']);
+  });
+
+  it.each(['name_taken_chat', 'skill_states_full'] as const)('has a hint for %s', (code) => {
+    expect(HINTS[code]).toEqual(expect.any(String));
+    expect(HINTS[code].length).toBeGreaterThan(0);
   });
 });
 
@@ -584,7 +597,8 @@ describe('share, versions and restore', () => {
     expect(out.code).toBe('unknown_group');
     expect(out.hint).toContain('Nope');
     expect(out.hint).toContain('Ghosts');
-    expect(out.hint).not.toContain('Sales');
+    expect(out.hint).toContain('Sales');
+    expect(out.hint).toContain('Support');
     expect(sent.map((c) => c.method)).toEqual(['GET', 'GET']);
   });
 
@@ -609,7 +623,20 @@ describe('share, versions and restore', () => {
       ok(twins),
     ]);
     expect(out.code).toBe('unknown_group');
+    expect(out.hint).toContain('Sales');
+    expect(out.hint).toContain('Support');
     expect(sent).toHaveLength(2);
+  });
+
+  // catches sending one group id twice when the model repeats a name
+  it('sends each group id once when a name is repeated', async () => {
+    const { out, sent } = await call(handleSiteSkillShare, groupsShare(['Sales', 'Sales']), [
+      ok(current),
+      ok(groups),
+      ok(sharedBack),
+    ]);
+    expect(out.ok).toBe(true);
+    expect(sent[2].data).toEqual({ level: 'groups', groups: ['g1'] });
   });
 
   it.each([[{ level: 'private' }], [{ level: 'everyone' }]])(

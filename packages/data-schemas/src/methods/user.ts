@@ -21,6 +21,10 @@ interface UserMethodDeps {
   getCache?: (key: string) => CacheStore | undefined;
 }
 
+export type SetSkillStateResult =
+  | { ok: true }
+  | { ok: false; error: { code: 'skill_states_full' | 'user_not_found' } };
+
 function isAuthUserDocCacheEnabled(): boolean {
   return process.env.AUTH_USER_CACHE_MODE === 'on';
 }
@@ -53,7 +57,7 @@ export function createUserMethods(
     skillId: string,
     active: boolean,
     maxEntries: number,
-  ) => Promise<boolean>;
+  ) => Promise<SetSkillStateResult>;
   setOpenidFederatedIdp: (userId: string, value: string | null) => Promise<void>;
   claimSamlIdentity: (
     userId: string,
@@ -334,14 +338,15 @@ export function createUserMethods(
 
   /**
    * Sets one `skillStates` key without touching the others, so two skills turned on at once both
-   * stay. A new key is refused (false) when the map already holds `maxEntries`.
+   * stay. A new key is refused (`skill_states_full`) when the map already holds `maxEntries`; a
+   * missing user is `user_not_found`.
    */
   async function setSkillState(
     userId: string,
     skillId: string,
     active: boolean,
     maxEntries: number,
-  ): Promise<boolean> {
+  ): Promise<SetSkillStateResult> {
     const User = mongoose.models.User;
     const key = `skillStates.${skillId}`;
     const result = await User.updateOne(
@@ -359,7 +364,9 @@ export function createUserMethods(
       { $set: { [key]: active } },
     );
     await invalidateAuthUserDocCache(userId);
-    return result.matchedCount > 0;
+    if (result.matchedCount > 0) return { ok: true };
+    const exists = await User.exists({ _id: userId });
+    return { ok: false, error: { code: exists ? 'skill_states_full' : 'user_not_found' } };
   }
 
   /** Records (or, with null, clears) the federated IdP of the user's latest browser login. */

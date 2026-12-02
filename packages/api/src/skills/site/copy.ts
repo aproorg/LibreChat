@@ -23,14 +23,32 @@ export interface SiteSkillCopyDeps {
   findFeedSkillBySiteId: (siteSkillId: string) => Promise<{ _id: Id } | null>;
   /**
    * Sets one skill-state key without rewriting the map, drops the auth user document cache, and
-   * answers false when a new key would pass `maxEntries`.
+   * answers `skill_states_full` when a new key would pass `maxEntries` and `user_not_found` when
+   * the user is gone.
    */
   setSkillState: (
     userId: string,
     skillId: string,
     active: boolean,
     maxEntries: number,
-  ) => Promise<boolean>;
+  ) => Promise<SetSkillStateResult>;
+}
+
+type SetSkillStateResult =
+  | { ok: true }
+  | { ok: false; error: { code: 'skill_states_full' | 'user_not_found' } };
+
+/** The cap is the one failure the model can act on; a missing user is an invariant violation. */
+async function setState(
+  deps: Pick<SiteSkillCopyDeps, 'setSkillState'>,
+  userId: string,
+  skillId: string,
+  active: boolean,
+): Promise<'ok' | 'full'> {
+  const result = await deps.setSkillState(userId, skillId, active, MAX_SKILL_STATES);
+  if (result.ok) return 'ok';
+  if (result.error.code === 'skill_states_full') return 'full';
+  throw new Error(`Cannot set skill state: ${result.error.code}`);
 }
 
 const isDuplicateKey = (err: unknown) =>
@@ -83,7 +101,7 @@ export async function activateSiteSkill({
     }
   }
 
-  if (!(await deps.setSkillState(userId, skillId, true, MAX_SKILL_STATES))) {
+  if ((await setState(deps, userId, skillId, true)) === 'full') {
     return JSON.stringify(failure('skill_states_full'));
   }
   return JSON.stringify({ ok: true, skill: { ...listed(siteUrl, site), active: true } });
@@ -103,7 +121,7 @@ const upsertCopy = (
     updatedAt: site.updatedAt,
   });
 
-/** Turns off whichever skill is on for the site id; with none stored there is nothing to turn off. */
+/** Turns off every skill the person has for the site id (their copy and the visible feed skill); with none stored there is nothing to turn off. */
 async function turnOff({
   id,
   name,
@@ -117,16 +135,16 @@ async function turnOff({
   canView: (skillId: string) => Promise<boolean>;
   deps: SiteSkillCopyDeps;
 }): Promise<string> {
-  const feed = await deps.findFeedSkillBySiteId(id);
-  const target =
-    feed && (await canView(feed._id.toString()))
-      ? feed
-      : await deps.findSiteSkillCopy({ authorId: userId, siteSkillId: id });
-  if (
-    target &&
-    !(await deps.setSkillState(userId, target._id.toString(), false, MAX_SKILL_STATES))
-  ) {
-    return JSON.stringify(failure('skill_states_full'));
+  const [feed, copy] = await Promise.all([
+    deps.findFeedSkillBySiteId(id),
+    deps.findSiteSkillCopy({ authorId: userId, siteSkillId: id }),
+  ]);
+  const targets = [copy];
+  if (feed && (await canView(feed._id.toString()))) targets.push(feed);
+  for (const target of targets) {
+    if (target && (await setState(deps, userId, target._id.toString(), false)) === 'full') {
+      return JSON.stringify(failure('skill_states_full'));
+    }
   }
   return JSON.stringify({ ok: true, skill: { id, name, active: false } });
 }
