@@ -106,6 +106,7 @@ const {
   defaultAgentCapabilities,
   validateAndParseOpenAPISpec,
   resolveMCPAppsPolicy,
+  SITE_SKILL_CODE_TOOLS,
 } = require('librechat-data-provider');
 const {
   createActionTool,
@@ -2206,7 +2207,8 @@ async function loadToolsForExecution({
     isBashToolRequested ||
     isLegacyExecuteCodeRequested ||
     isWorkspaceSearchRequested ||
-    isWorkspaceListRequested;
+    isWorkspaceListRequested ||
+    toolNames.some((name) => SITE_SKILL_CODE_TOOLS.includes(name));
   const isSkillToolRequested = toolNames.includes(AgentConstants.SKILL_TOOL);
   const isSandboxFileToolRequested = toolNames.some((name) =>
     [AgentConstants.READ_FILE, CREATE_FILE_TOOL_NAME, EDIT_FILE_TOOL_NAME].includes(name),
