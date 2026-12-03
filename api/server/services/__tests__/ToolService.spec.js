@@ -2803,7 +2803,7 @@ describe('ToolService - Action Capability Gating', () => {
       }
     });
 
-    it.each(['read_file', 'create_file', 'edit_file'])(
+    it.each(['read_file', 'create_file', 'edit_file', 'skills_site_save', 'skills_site_update'])(
       'resolves stateful routing for standalone %s with the controller conversation ID',
       async (toolName) => {
         const capabilities = [
