@@ -25,6 +25,26 @@ describe('getOAuthConfig', () => {
     ).toEqual({ client_id: 'client-id' });
   });
 
+  it('sends the resource parameter opt-out when the toggle is off', () => {
+    expect(
+      getOAuthConfig({
+        auth_type: 'oauth',
+        oauth_client_id: 'client-id',
+        oauth_send_resource_parameter: false,
+      }),
+    ).toEqual({ client_id: 'client-id', send_resource_parameter: false });
+  });
+
+  it('leaves the resource parameter at its default when the toggle is on', () => {
+    expect(
+      getOAuthConfig({
+        auth_type: 'oauth',
+        oauth_client_id: 'client-id',
+        oauth_send_resource_parameter: true,
+      }),
+    ).toEqual({ client_id: 'client-id' });
+  });
+
   it('does not create OAuth config for another authentication type', () => {
     expect(
       getOAuthConfig({
