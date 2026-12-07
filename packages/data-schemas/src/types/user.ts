@@ -36,6 +36,7 @@ export interface IUser extends Document {
   plugins?: string[];
   openidIssuer?: string;
   openidFederatedIdp?: string;
+  openidFederatedOid?: string;
   twoFactorEnabled?: boolean;
   /**
    * When required enrollment promoted this account. Access tokens are stateless, so this is the
