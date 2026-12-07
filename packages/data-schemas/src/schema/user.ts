@@ -81,6 +81,10 @@ const userSchema: Schema<IUser> = new Schema<IUser>(
     openidFederatedIdp: {
       type: String,
     },
+    /** Entra oid from the verified login claim named by REMOTE_AGENTS_LINK_OID_CLAIM, recorded with openidFederatedIdp */
+    openidFederatedOid: {
+      type: String,
+    },
     samlId: {
       type: String,
     },

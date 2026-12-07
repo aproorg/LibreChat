@@ -86,6 +86,7 @@ const ENV_KEYS = [
   'REMOTE_AGENTS_LINK_LOGIN_ACCOUNT_BY_OID',
   'REMOTE_AGENTS_LINK_EMAIL_DOMAINS',
   'REMOTE_AGENTS_LINK_FEDERATED_IDPS',
+  'REMOTE_AGENTS_LINK_OID_CLAIM',
 ] as const;
 
 type AgentAuthConfig = NonNullable<NonNullable<TAgentsEndpoint['remoteApi']>['auth']>;
@@ -123,6 +124,7 @@ const originalEnv = ENV_KEYS.reduce<Record<(typeof ENV_KEYS)[number], string | u
     REMOTE_AGENTS_LINK_LOGIN_ACCOUNT_BY_OID: undefined,
     REMOTE_AGENTS_LINK_EMAIL_DOMAINS: undefined,
     REMOTE_AGENTS_LINK_FEDERATED_IDPS: undefined,
+    REMOTE_AGENTS_LINK_OID_CLAIM: undefined,
   },
 );
 
@@ -1135,6 +1137,153 @@ describe('createRemoteAgentAuth', () => {
       const { deps, status } = await call(cognitoUser({ role: 'ADMIN' }));
       expect(status).toHaveBeenCalledWith(401);
       expectNoLink(deps, status);
+    });
+
+    describe('oid recorded at browser login (REMOTE_AGENTS_LINK_OID_CLAIM)', () => {
+      const OTHER_OID = '22222222-0000-0000-0000-000000000002';
+      const enableOid = () => {
+        enable();
+        process.env.REMOTE_AGENTS_LINK_OID_CLAIM = 'custom:entra_oid';
+      };
+
+      it('links an ADMIN account whose recorded login oid equals the token oid', async () => {
+        enableOid();
+        const user = cognitoUser({ role: 'ADMIN', openidFederatedOid: OID });
+        const { deps, status } = await call(user);
+        expect(status).not.toHaveBeenCalled();
+        expect(deps.linkRemoteAgentOid).toHaveBeenCalledWith(user.id, OID);
+      });
+
+      it('matches the recorded oid case-insensitively', async () => {
+        enableOid();
+        const { status } = await call(cognitoUser({ role: 'ADMIN', openidFederatedOid: OID }), {
+          ...payload,
+          oid: OID.toUpperCase(),
+        });
+        expect(status).not.toHaveBeenCalled();
+      });
+
+      it('links an ACCESS_ADMIN grant holder whose recorded oid matches', async () => {
+        enableOid();
+        const deps = makeDeps(makeConfig({ issuer: ENTRA_ISSUER }, { enabled: false }));
+        deps.hasCapability.mockImplementation(
+          async (_u: unknown, cap: string) => cap === 'access:admin',
+        );
+        const { status } = await call(
+          cognitoUser({ role: 'SUPERADMIN', openidFederatedOid: OID }),
+          payload,
+          deps,
+        );
+        expect(status).not.toHaveBeenCalled();
+      });
+
+      it('refuses an ADMIN with no recorded login oid and says why', async () => {
+        enableOid();
+        const { deps, status } = await call(cognitoUser({ role: 'ADMIN' }));
+        expectNoLink(deps, status);
+        expect(logger.warn).toHaveBeenCalledWith(
+          '[remoteAgentAuth] link refused: no oid recorded at browser login yet',
+        );
+      });
+
+      it('refuses an ADMIN whose recorded oid is someone else (renamed username)', async () => {
+        enableOid();
+        const { deps, status } = await call(
+          cognitoUser({ role: 'ADMIN', openidFederatedOid: OTHER_OID }),
+        );
+        expect(status).toHaveBeenCalledWith(401);
+        expectNoLink(deps, status);
+      });
+
+      it('ignores a recorded oid when the claim env is unset (ADMIN still refused)', async () => {
+        enable();
+        const { deps, status } = await call(
+          cognitoUser({ role: 'ADMIN', openidFederatedOid: OID }),
+        );
+        expect(status).toHaveBeenCalledWith(401);
+        expectNoLink(deps, status);
+      });
+
+      it('refuses a non-admin whose recorded oid differs from the token oid', async () => {
+        enableOid();
+        const { deps, status } = await call(cognitoUser({ openidFederatedOid: OTHER_OID }));
+        expectNoLink(deps, status);
+        expect(logger.warn).toHaveBeenCalledWith(
+          '[remoteAgentAuth] link refused: account recorded a different oid at browser login',
+        );
+      });
+
+      it('ignores a stale recorded oid once the claim env is removed (non-admin links)', async () => {
+        enable();
+        const user = cognitoUser({ openidFederatedOid: OTHER_OID });
+        const { deps, status } = await call(user);
+        expect(status).not.toHaveBeenCalled();
+        expect(deps.linkRemoteAgentOid).toHaveBeenCalledWith(user.id, OID);
+      });
+
+      it('refuses a non-admin with no recorded oid (no username-only link)', async () => {
+        enableOid();
+        const { deps, status } = await call(cognitoUser());
+        expect(status).toHaveBeenCalledWith(401);
+        expectNoLink(deps, status);
+        expect(logger.warn).toHaveBeenCalledWith(
+          '[remoteAgentAuth] link refused: no oid recorded at browser login yet',
+        );
+      });
+
+      it('links a non-admin whose recorded oid matches, without the admin lookup', async () => {
+        enableOid();
+        const deps = makeDeps(makeConfig({ issuer: ENTRA_ISSUER }, { enabled: false }));
+        const user = cognitoUser({ openidFederatedOid: OID });
+        const { status } = await call(user, payload, deps);
+        expect(status).not.toHaveBeenCalled();
+        expect(deps.linkRemoteAgentOid).toHaveBeenCalledWith(user.id, OID);
+        expect(deps.hasCapability).not.toHaveBeenCalled();
+      });
+
+      describe('linked accounts', () => {
+        const linked = (o: Partial<IUser> = {}) => cognitoUser({ remoteAgentOid: OID, ...o });
+
+        it('resolves a linked ADMIN while the recorded oid matches', async () => {
+          enableOid();
+          const { status } = await call(linked({ role: 'ADMIN', openidFederatedOid: OID }));
+          expect(status).not.toHaveBeenCalled();
+        });
+
+        it('linked ADMIN whose recorded oid was cleared -> 401', async () => {
+          enableOid();
+          const { deps, status } = await call(linked({ role: 'ADMIN' }));
+          expect(status).toHaveBeenCalledWith(401);
+          expectNoLink(deps, status);
+        });
+
+        it('resolves a linked non-admin while the recorded oid matches', async () => {
+          enableOid();
+          const { status } = await call(linked({ openidFederatedOid: OID }));
+          expect(status).not.toHaveBeenCalled();
+        });
+
+        it('linked non-admin with no recorded oid -> 401 until a browser login records it', async () => {
+          enableOid();
+          const { deps, status } = await call(linked());
+          expect(status).toHaveBeenCalledWith(401);
+          expectNoLink(deps, status);
+        });
+
+        it('linked user whose latest login recorded a different oid -> 401', async () => {
+          enableOid();
+          const { deps, status } = await call(linked({ openidFederatedOid: OTHER_OID }));
+          expect(status).toHaveBeenCalledWith(401);
+          expectNoLink(deps, status);
+        });
+
+        it('linked ADMIN is refused again once the claim env is removed', async () => {
+          enable();
+          const { deps, status } = await call(linked({ role: 'ADMIN', openidFederatedOid: OID }));
+          expect(status).toHaveBeenCalledWith(401);
+          expectNoLink(deps, status);
+        });
+      });
     });
 
     it('non-ASCII preferred_username folding onto an allowed address is not linked', async () => {

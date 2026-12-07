@@ -242,6 +242,20 @@ function getLinkConfig(): { domains: string[]; idps: string[] } | undefined {
 
 const GUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
+/**
+ * Oid proof from the account's latest federated browser login (REMOTE_AGENTS_LINK_OID_CLAIM, e.g.
+ * Cognito `custom:entra_oid` from userinfo). `off`: the claim is not configured, so linking falls
+ * back to the username and never links privileged accounts. Otherwise every account links, and stays
+ * linked, only while the recorded oid equals the token oid (`proven`); `missing` means no federated
+ * login has recorded one yet, `conflict` means it belongs to a different person.
+ */
+function loginOidProof(user: IUser, oid: string): 'off' | 'proven' | 'missing' | 'conflict' {
+  if ((process.env.REMOTE_AGENTS_LINK_OID_CLAIM ?? '').trim() === '') return 'off';
+  const recorded = user.openidFederatedOid?.toLowerCase();
+  if (!recorded) return 'missing';
+  return recorded === oid.toLowerCase() ? 'proven' : 'conflict';
+}
+
 /** Exact-domain check on a lowercase `preferred_username`; rejects whitespace, extra `@`, trailing dot. */
 function allowedLinkEmail(value: unknown, domains: string[]): string | undefined {
   // ASCII only: toLowerCase() folds e.g. U+212A (Kelvin sign) onto ASCII 'k'
@@ -313,11 +327,9 @@ async function linkLoginAccountByOid(
     Boolean(user.openidFederatedIdp) && config.idps.includes(user.openidFederatedIdp as string);
   if (!firstLink) {
     // Re-checked on every call (never auto-unlinks): a link must not outlive the conditions it was made under.
-    if (
-      !isLoginAccount(byOid) ||
-      !trustedIdp(byOid) ||
-      (await isPrivileged(byOid, hasCapability))
-    ) {
+    if (!isLoginAccount(byOid) || !trustedIdp(byOid)) return undefined;
+    const proof = loginOidProof(byOid, oid);
+    if (proof === 'off' ? await isPrivileged(byOid, hasCapability) : proof !== 'proven') {
       return undefined;
     }
     return resolved(byOid);
@@ -354,8 +366,21 @@ async function linkLoginAccountByOid(
   // emailVerified is deliberately NOT required: accounts federated through Cognito never carry
   // email_verified, so it is false for everyone. The matched value is the token's preferred_username
   // (UPN, admin-controlled in the pinned tenant), the same value Cognito copied into the stored email.
-  // Residual risk: preferred_username is mutable (UPN reuse); never first-link a privileged account.
-  if (await isPrivileged(user, hasCapability)) {
+  // preferred_username is mutable (UPN reuse), so with the oid claim configured the username only
+  // finds the account and the oid its own browser login recorded must match; without it, privileged
+  // accounts are never linked.
+  const proof = loginOidProof(user, oid);
+  if (proof === 'missing') {
+    logger.warn('[remoteAgentAuth] link refused: no oid recorded at browser login yet');
+    return undefined;
+  }
+  if (proof === 'conflict') {
+    logger.warn(
+      '[remoteAgentAuth] link refused: account recorded a different oid at browser login',
+    );
+    return undefined;
+  }
+  if (proof === 'off' && (await isPrivileged(user, hasCapability))) {
     logger.warn('[remoteAgentAuth] link refused: admin accounts are not linked by username');
     return undefined;
   }

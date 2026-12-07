@@ -1570,6 +1570,55 @@ describe('setupOpenId', () => {
         expect(recorded()).toBeNull();
       });
 
+      describe('login oid (REMOTE_AGENTS_LINK_OID_CLAIM)', () => {
+        const OID = '11111111-0000-0000-0000-00000000000a';
+        const oidArg = () => setOpenidFederatedIdp.mock.calls.at(-1)?.[2];
+        beforeEach(() => {
+          process.env.REMOTE_AGENTS_LINK_OID_CLAIM = 'custom:entra_oid';
+        });
+        afterEach(() => {
+          delete process.env.REMOTE_AGENTS_LINK_OID_CLAIM;
+        });
+
+        it('records the oid from Cognito userinfo with the IdP in one call', async () => {
+          require('openid-client').fetchUserInfo.mockResolvedValueOnce({
+            sub: '1234',
+            'custom:entra_oid': OID,
+          });
+          await login({ identities: [{ providerName: 'Entra' }] });
+          expect(setOpenidFederatedIdp).toHaveBeenCalledTimes(1);
+          expect(setOpenidFederatedIdp).toHaveBeenCalledWith('existingId', 'Entra', OID);
+        });
+
+        it('clears the oid on a native login even when the claim is present', async () => {
+          require('openid-client').fetchUserInfo.mockResolvedValueOnce({
+            sub: '1234',
+            'custom:entra_oid': OID,
+          });
+          await login({}, { ...existing, openidFederatedOid: OID });
+          expect(setOpenidFederatedIdp).toHaveBeenCalledWith('existingId', null, null);
+        });
+
+        it('clears the oid when a federated login carries no usable value', async () => {
+          await login({ identities: [{ providerName: 'Entra' }] });
+          expect(oidArg()).toBeNull();
+        });
+
+        it('never writes back a stale openidFederatedOid from the loaded user', async () => {
+          await login(
+            { identities: [{ providerName: 'Entra' }] },
+            { ...existing, openidFederatedOid: OID },
+          );
+          expect(updateUser.mock.calls.at(-1)[1]).not.toHaveProperty('openidFederatedOid');
+        });
+
+        it('passes no oid argument when the claim env is unset', async () => {
+          delete process.env.REMOTE_AGENTS_LINK_OID_CLAIM;
+          await login({ identities: [{ providerName: 'Entra' }] });
+          expect(setOpenidFederatedIdp.mock.calls.at(-1)).toHaveLength(2);
+        });
+      });
+
       it('ignores identities that only appear in userinfo, not the ID token', async () => {
         require('openid-client').fetchUserInfo.mockResolvedValueOnce({
           sub: '1234',

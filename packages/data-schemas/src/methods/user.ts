@@ -58,7 +58,11 @@ export function createUserMethods(
     active: boolean,
     maxEntries: number,
   ) => Promise<SetSkillStateResult>;
-  setOpenidFederatedIdp: (userId: string, value: string | null) => Promise<void>;
+  setOpenidFederatedIdp: (
+    userId: string,
+    value: string | null,
+    oid?: string | null,
+  ) => Promise<void>;
   claimSamlIdentity: (
     userId: string,
     samlId: string,
@@ -369,12 +373,28 @@ export function createUserMethods(
     return { ok: false, error: { code: exists ? 'skill_states_full' : 'user_not_found' } };
   }
 
-  /** Records (or, with null, clears) the federated IdP of the user's latest browser login. */
-  async function setOpenidFederatedIdp(userId: string, value: string | null): Promise<void> {
+  /**
+   * Records (or, with null, clears) the federated IdP of the user's latest browser login, and with
+   * `oid` also its Entra oid in the same write; `oid` undefined leaves the recorded oid untouched.
+   */
+  async function setOpenidFederatedIdp(
+    userId: string,
+    value: string | null,
+    oid?: string | null,
+  ): Promise<void> {
     const User = mongoose.models.User;
+    const $set: Record<string, string> = {};
+    const $unset: Record<string, ''> = {};
+    if (value) $set.openidFederatedIdp = value;
+    else $unset.openidFederatedIdp = '';
+    if (oid) $set.openidFederatedOid = oid;
+    else if (oid === null) $unset.openidFederatedOid = '';
     await User.updateOne(
       { _id: userId },
-      value ? { $set: { openidFederatedIdp: value } } : { $unset: { openidFederatedIdp: '' } },
+      {
+        ...(Object.keys($set).length > 0 && { $set }),
+        ...(Object.keys($unset).length > 0 && { $unset }),
+      },
     );
     await invalidateAuthUserDocCache(userId);
   }
