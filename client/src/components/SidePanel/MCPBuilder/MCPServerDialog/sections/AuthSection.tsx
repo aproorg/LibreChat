@@ -13,8 +13,8 @@ import {
 } from '@librechat/client';
 import type { MCPServerFormData } from '../hooks/useMCPServerForm';
 import { AuthTypeEnum, AuthorizationTypeEnum } from '../hooks/useMCPServerForm';
-import ResourceParameterField from './ResourceParameterField';
 import { useLocalize, useCopyToClipboard, useHasAccess } from '~/hooks';
+import ResourceParameterField from './ResourceParameterField';
 import { Collapse } from '~/components/ui';
 import { cn } from '~/utils';
 
