@@ -1474,6 +1474,38 @@ describe('User Methods - Database Tests', () => {
       expect(await User.findById(u._id).lean()).not.toHaveProperty('openidFederatedIdp');
     });
 
+    test('records the login oid with the IdP in one write, and null unsets both', async () => {
+      const oid = '11111111-0000-0000-0000-000000000001';
+      const u = await User.create({ name: 'o', email: 'o@example.com', provider: 'openid' });
+      await methods.setOpenidFederatedIdp(String(u._id), 'Entra', oid);
+      let doc = await User.findById(u._id).lean();
+      expect(doc?.openidFederatedIdp).toBe('Entra');
+      expect(doc?.openidFederatedOid).toBe(oid);
+
+      await methods.setOpenidFederatedIdp(String(u._id), 'Entra', null);
+      doc = await User.findById(u._id).lean();
+      expect(doc?.openidFederatedIdp).toBe('Entra');
+      expect(doc).not.toHaveProperty('openidFederatedOid');
+
+      await methods.setOpenidFederatedIdp(String(u._id), 'Entra', oid);
+      await methods.setOpenidFederatedIdp(String(u._id), null, null);
+      doc = await User.findById(u._id).lean();
+      expect(doc).not.toHaveProperty('openidFederatedIdp');
+      expect(doc).not.toHaveProperty('openidFederatedOid');
+    });
+
+    test('leaves the recorded oid alone when no oid argument is passed', async () => {
+      const oid = '11111111-0000-0000-0000-000000000001';
+      const u = await User.create({
+        name: 'p',
+        email: 'p@example.com',
+        provider: 'openid',
+        openidFederatedOid: oid,
+      });
+      await methods.setOpenidFederatedIdp(String(u._id), 'Entra');
+      expect((await User.findById(u._id).lean())?.openidFederatedOid).toBe(oid);
+    });
+
     test('updateUser does not touch the field', async () => {
       const u = await User.create({
         name: 'h',

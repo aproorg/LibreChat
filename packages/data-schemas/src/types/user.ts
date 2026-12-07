@@ -35,6 +35,7 @@ export interface IUser extends Document {
   plugins?: string[];
   openidIssuer?: string;
   openidFederatedIdp?: string;
+  openidFederatedOid?: string;
   twoFactorEnabled?: boolean;
   totpSecret?: string;
   backupCodes?: Array<{

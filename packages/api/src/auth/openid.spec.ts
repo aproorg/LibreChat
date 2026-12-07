@@ -1,12 +1,18 @@
 import mongoose, { Types } from 'mongoose';
+import { ErrorTypes } from 'librechat-data-provider';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { logger, createMethods, createModels } from '@librechat/data-schemas';
-import { ErrorTypes } from 'librechat-data-provider';
 import type { IUser, UserMethods } from '@librechat/data-schemas';
 import type { CommandStartedEvent } from 'mongodb';
 import type { FilterQuery } from 'mongoose';
+import {
+  findOpenIDUser,
+  getOpenIdEmail,
+  getOpenIdIssuer,
+  getFederatedLoginOid,
+  normalizeOpenIdIssuer,
+} from './openid';
 import { recordOpenIDUserLookup } from '~/app/metrics';
-import { findOpenIDUser, getOpenIdEmail, getOpenIdIssuer, normalizeOpenIdIssuer } from './openid';
 
 function newId() {
   return new Types.ObjectId();
@@ -990,5 +996,45 @@ describe('getOpenIdEmail', () => {
         'OPENID_EMAIL_CLAIM="groups" resolved to a non-string value (type: object)',
       ),
     );
+  });
+});
+
+describe('getFederatedLoginOid', () => {
+  const OID = '11111111-0000-0000-0000-00000000000a';
+  const original = process.env.REMOTE_AGENTS_LINK_OID_CLAIM;
+
+  afterEach(() => {
+    if (original === undefined) delete process.env.REMOTE_AGENTS_LINK_OID_CLAIM;
+    else process.env.REMOTE_AGENTS_LINK_OID_CLAIM = original;
+  });
+
+  it.each([[undefined], [''], ['  ']])('returns undefined (leave as is) for env %j', (env) => {
+    if (env === undefined) delete process.env.REMOTE_AGENTS_LINK_OID_CLAIM;
+    else process.env.REMOTE_AGENTS_LINK_OID_CLAIM = env;
+    expect(getFederatedLoginOid({ 'custom:entra_oid': OID }, true)).toBeUndefined();
+  });
+
+  describe('with the claim configured', () => {
+    beforeEach(() => {
+      process.env.REMOTE_AGENTS_LINK_OID_CLAIM = ' custom:entra_oid ';
+    });
+
+    it('returns the lowercased oid for a federated login', () => {
+      expect(getFederatedLoginOid({ 'custom:entra_oid': OID.toUpperCase() }, true)).toBe(OID);
+    });
+
+    it('returns null for a native login even when the claim is present', () => {
+      expect(getFederatedLoginOid({ 'custom:entra_oid': OID }, false)).toBeNull();
+    });
+
+    it.each([
+      ['missing', undefined],
+      ['non-string', 42],
+      ['not a GUID', 'alice@example.com'],
+      ['GUID with extra text', `${OID}x`],
+      ['GUID with whitespace', ` ${OID}`],
+    ])('returns null for a %s value', (_name, value) => {
+      expect(getFederatedLoginOid({ 'custom:entra_oid': value }, true)).toBeNull();
+    });
   });
 });

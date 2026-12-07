@@ -2,8 +2,8 @@ import { logger } from '@librechat/data-schemas';
 import { ErrorTypes } from 'librechat-data-provider';
 import type { IUser, UserMethods } from '@librechat/data-schemas';
 import type { FilterQuery } from 'mongoose';
-import { isMetricsConfigured, recordOpenIDUserLookup } from '~/app/metrics';
 import type { OpenIDUserLookupResult } from '~/app/metrics';
+import { isMetricsConfigured, recordOpenIDUserLookup } from '~/app/metrics';
 
 export type OpenIdEmailClaims = {
   email?: unknown;
@@ -27,6 +27,25 @@ const LEGACY_ISSUER_FILTERS: Array<FilterQuery<IUser>['openidIssuer']> = [
   null,
   '',
 ];
+
+const LOGIN_OID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Entra oid of a browser login, from the claim REMOTE_AGENTS_LINK_OID_CLAIM names (Cognito
+ * `custom:entra_oid` from userinfo). Returns undefined when the claim is not configured (leave the
+ * recorded value untouched), null when this login cannot vouch for an oid (native login, missing or
+ * malformed value), else the lowercased oid. Only a federated login counts: the IdP overwrites the
+ * mapped attribute at federation, a native pool user could set it themselves.
+ */
+export function getFederatedLoginOid(
+  userinfo: Record<string, unknown> | undefined,
+  federated: boolean,
+): string | null | undefined {
+  const claim = (process.env.REMOTE_AGENTS_LINK_OID_CLAIM ?? '').trim();
+  if (!claim) return undefined;
+  const value = federated ? userinfo?.[claim] : undefined;
+  return typeof value === 'string' && LOGIN_OID_RE.test(value) ? value.toLowerCase() : null;
+}
 
 export function normalizeOpenIdIssuer(issuer: string | undefined): string | undefined {
   const normalized = issuer?.trim().replace(/\/+$/, '');

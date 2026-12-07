@@ -25,6 +25,7 @@ const {
   getOpenIdRolesForOpenIdSync,
   getLibreChatRolesForOpenIdSync,
   DEFAULT_OAUTH_TOKEN_TTL_SECONDS,
+  getFederatedLoginOid,
 } = require('@librechat/api');
 const { getStrategyFunctions } = require('~/server/services/Files/strategies');
 const { resizeAvatar } = require('~/server/services/Files/images/avatar');
@@ -850,11 +851,20 @@ async function processOpenIDAuth(tokenset, existingUsersOnly = false) {
 
   // Never write back the Agents API link fields from this (possibly stale) copy: an operator unlink
   // or a concurrent link must not be undone by a browser login.
-  const { remoteAgentOid: _linkedOid, openidFederatedIdp: _idp, ...userUpdate } = user;
+  const {
+    remoteAgentOid: _linkedOid,
+    openidFederatedIdp: _idp,
+    openidFederatedOid: _loginOid,
+    ...userUpdate
+  } = user;
   user = await updateUser(user._id, userUpdate);
   if (isFederatedIdpLinkingConfigured()) {
-    // Latest login wins: a native login (undefined) clears the recorded IdP.
-    await setOpenidFederatedIdp(user._id, getFederatedIdp(claims) ?? null);
+    // Latest login wins: a native login (undefined) clears the recorded IdP and oid.
+    const federatedIdp = getFederatedIdp(claims) ?? null;
+    const loginOid = getFederatedLoginOid(userinfo, federatedIdp !== null);
+    await (loginOid === undefined
+      ? setOpenidFederatedIdp(user._id, federatedIdp)
+      : setOpenidFederatedIdp(user._id, federatedIdp, loginOid));
   }
 
   logger.info(

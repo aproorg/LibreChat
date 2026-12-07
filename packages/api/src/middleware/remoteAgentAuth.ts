@@ -242,6 +242,20 @@ function getLinkConfig(): { domains: string[]; idps: string[] } | undefined {
 
 const GUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
 
+/**
+ * Oid the account's latest federated browser login recorded (REMOTE_AGENTS_LINK_OID_CLAIM, e.g.
+ * Cognito `custom:entra_oid` from userinfo). `proven`: it equals the token oid, so the caller is the
+ * account's own Entra identity; only then may a privileged account link. `conflict`: a different
+ * oid is recorded, which proves a different person whatever the config says.
+ */
+function recordedLoginOid(user: IUser, oid: string): { proven: boolean; conflict: boolean } {
+  const recorded = user.openidFederatedOid?.toLowerCase();
+  if (!recorded) return { proven: false, conflict: false };
+  const matches = recorded === oid.toLowerCase();
+  const claimConfigured = (process.env.REMOTE_AGENTS_LINK_OID_CLAIM ?? '').trim() !== '';
+  return { proven: matches && claimConfigured, conflict: !matches };
+}
+
 /** Exact-domain check on a lowercase `preferred_username`; rejects whitespace, extra `@`, trailing dot. */
 function allowedLinkEmail(value: unknown, domains: string[]): string | undefined {
   // ASCII only: toLowerCase() folds e.g. U+212A (Kelvin sign) onto ASCII 'k'
@@ -313,13 +327,10 @@ async function linkLoginAccountByOid(
     Boolean(user.openidFederatedIdp) && config.idps.includes(user.openidFederatedIdp as string);
   if (!firstLink) {
     // Re-checked on every call (never auto-unlinks): a link must not outlive the conditions it was made under.
-    if (
-      !isLoginAccount(byOid) ||
-      !trustedIdp(byOid) ||
-      (await isPrivileged(byOid, hasCapability))
-    ) {
-      return undefined;
-    }
+    if (!isLoginAccount(byOid) || !trustedIdp(byOid)) return undefined;
+    const recorded = recordedLoginOid(byOid, oid);
+    if (recorded.conflict) return undefined;
+    if ((await isPrivileged(byOid, hasCapability)) && !recorded.proven) return undefined;
     return resolved(byOid);
   }
   // oid already on some (non-login) account: never fall through to the email link
@@ -351,12 +362,22 @@ async function linkLoginAccountByOid(
     logger.warn('[remoteAgentAuth] link refused: account stores a different Entra oid');
     return undefined;
   }
+  const recorded = recordedLoginOid(user, oid);
+  if (recorded.conflict) {
+    logger.warn(
+      '[remoteAgentAuth] link refused: account recorded a different oid at browser login',
+    );
+    return undefined;
+  }
   // emailVerified is deliberately NOT required: accounts federated through Cognito never carry
   // email_verified, so it is false for everyone. The matched value is the token's preferred_username
   // (UPN, admin-controlled in the pinned tenant), the same value Cognito copied into the stored email.
-  // Residual risk: preferred_username is mutable (UPN reuse); never first-link a privileged account.
-  if (await isPrivileged(user, hasCapability)) {
-    logger.warn('[remoteAgentAuth] link refused: admin accounts are not linked by username');
+  // Residual risk: preferred_username is mutable (UPN reuse), so a privileged account links only when
+  // its own browser login recorded this exact oid, never by username alone.
+  if ((await isPrivileged(user, hasCapability)) && !recorded.proven) {
+    logger.warn(
+      '[remoteAgentAuth] link refused: admin accounts link only by an oid recorded at browser login',
+    );
     return undefined;
   }
   return resolved(user, oid);
