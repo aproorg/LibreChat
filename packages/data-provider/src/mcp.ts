@@ -134,8 +134,8 @@ const OAuthOptionsBaseSchema = z.object({
    * still recorded on the stored client binding, so scope discovery, authorization
    * server discovery and re-authentication checks are unaffected.
    *
-   * This field is only accepted from trusted/admin MCP configuration and is rejected
-   * from user-managed servers.
+   * Also accepted from user-managed servers: it only withholds a value, never supplies
+   * one, so it cannot widen a token beyond what the server's own `scope` already asks for.
    */
   send_resource_parameter: z.boolean().optional(),
   /**
@@ -189,7 +189,6 @@ const userOAuthEndpointUrlSchema = z
 const UserOAuthOptionsSchema = OAuthOptionsBaseSchema.omit({
   audience: true,
   forward_audience_on_refresh: true,
-  send_resource_parameter: true,
   client_secretPreview: true,
   skip_offline_access_consent_prompt: true,
 })
@@ -200,7 +199,6 @@ const UserOAuthOptionsSchema = OAuthOptionsBaseSchema.omit({
     revocation_endpoint: userOAuthEndpointUrlSchema.optional(),
     audience: z.never().optional(),
     forward_audience_on_refresh: z.never().optional(),
-    send_resource_parameter: z.never().optional(),
     skip_offline_access_consent_prompt: z.never().optional(),
   })
   .superRefine(validateOAuthClientCredentials);
