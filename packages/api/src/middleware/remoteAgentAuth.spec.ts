@@ -1182,7 +1182,7 @@ describe('createRemoteAgentAuth', () => {
         const { deps, status } = await call(cognitoUser({ role: 'ADMIN' }));
         expectNoLink(deps, status);
         expect(logger.warn).toHaveBeenCalledWith(
-          '[remoteAgentAuth] link refused: admin accounts link only by an oid recorded at browser login',
+          '[remoteAgentAuth] link refused: no oid recorded at browser login yet',
         );
       });
 
@@ -1221,12 +1221,24 @@ describe('createRemoteAgentAuth', () => {
         expect(deps.linkRemoteAgentOid).toHaveBeenCalledWith(user.id, OID);
       });
 
-      it('still links a non-admin with no recorded oid by username', async () => {
+      it('refuses a non-admin with no recorded oid (no username-only link)', async () => {
         enableOid();
-        const user = cognitoUser();
-        const { deps, status } = await call(user);
+        const { deps, status } = await call(cognitoUser());
+        expect(status).toHaveBeenCalledWith(401);
+        expectNoLink(deps, status);
+        expect(logger.warn).toHaveBeenCalledWith(
+          '[remoteAgentAuth] link refused: no oid recorded at browser login yet',
+        );
+      });
+
+      it('links a non-admin whose recorded oid matches, without the admin lookup', async () => {
+        enableOid();
+        const deps = makeDeps(makeConfig({ issuer: ENTRA_ISSUER }, { enabled: false }));
+        const user = cognitoUser({ openidFederatedOid: OID });
+        const { status } = await call(user, payload, deps);
         expect(status).not.toHaveBeenCalled();
         expect(deps.linkRemoteAgentOid).toHaveBeenCalledWith(user.id, OID);
+        expect(deps.hasCapability).not.toHaveBeenCalled();
       });
 
       describe('linked accounts', () => {
@@ -1241,6 +1253,19 @@ describe('createRemoteAgentAuth', () => {
         it('linked ADMIN whose recorded oid was cleared -> 401', async () => {
           enableOid();
           const { deps, status } = await call(linked({ role: 'ADMIN' }));
+          expect(status).toHaveBeenCalledWith(401);
+          expectNoLink(deps, status);
+        });
+
+        it('resolves a linked non-admin while the recorded oid matches', async () => {
+          enableOid();
+          const { status } = await call(linked({ openidFederatedOid: OID }));
+          expect(status).not.toHaveBeenCalled();
+        });
+
+        it('linked non-admin with no recorded oid -> 401 until a browser login records it', async () => {
+          enableOid();
+          const { deps, status } = await call(linked());
           expect(status).toHaveBeenCalledWith(401);
           expectNoLink(deps, status);
         });
