@@ -1807,6 +1807,8 @@
   "com_ui_mcp_programmatic_requires_code": "Enable Code Interpreter before making MCP tools programmatic.",
   "com_ui_mcp_programmatic_all": "Mark all as programmatic",
   "com_ui_mcp_reauthentication_required": "MCP server '{{0}}' needs authentication. Reconnect to continue; if that fails, revoke its OAuth access and try again.",
+  "com_ui_mcp_send_resource_parameter": "Send resource parameter (RFC 8707)",
+  "com_ui_mcp_send_resource_parameter_hint": "Turn off for Microsoft Entra ID, which rejects sign-in with invalid_target when this is sent.",
   "com_ui_mcp_server": "MCP Server",
   "com_ui_mcp_server_connection_failed": "Connection attempt to the provided MCP server failed. Please make sure the URL, the server type, and any authentication configuration are correct, then try again. Also ensure the URL is reachable.",
   "com_ui_mcp_server_created": "MCP server created successfully",

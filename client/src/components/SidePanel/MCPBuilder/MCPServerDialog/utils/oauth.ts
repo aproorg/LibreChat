@@ -8,6 +8,7 @@ interface OAuthFormConfig {
   oauth_token_url?: string;
   oauth_scope?: string;
   oauth_token_exchange_method?: TokenExchangeMethodEnum;
+  oauth_send_resource_parameter?: boolean;
 }
 
 export function getOAuthConfig(
@@ -26,6 +27,9 @@ export function getOAuthConfig(
     ...(auth.oauth_token_exchange_method && {
       token_exchange_method: auth.oauth_token_exchange_method,
     }),
+    // Sent only to opt out: an edit replaces the stored oauth block, so leaving it
+    // out turns the default (send `resource`) back on.
+    ...(auth.oauth_send_resource_parameter === false && { send_resource_parameter: false }),
   };
 
   return Object.keys(oauth).length > 0 ? oauth : undefined;
