@@ -246,14 +246,15 @@ const GUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
  * Oid the account's latest federated browser login recorded (REMOTE_AGENTS_LINK_OID_CLAIM, e.g.
  * Cognito `custom:entra_oid` from userinfo). `proven`: it equals the token oid, so the caller is the
  * account's own Entra identity; only then may a privileged account link. `conflict`: a different
- * oid is recorded, which proves a different person whatever the config says.
+ * oid is recorded, a different person. Both are off while the claim is unset, so unsetting it
+ * undoes the feature (privileged accounts are then never linked).
  */
 function recordedLoginOid(user: IUser, oid: string): { proven: boolean; conflict: boolean } {
-  const recorded = user.openidFederatedOid?.toLowerCase();
-  if (!recorded) return { proven: false, conflict: false };
-  const matches = recorded === oid.toLowerCase();
   const claimConfigured = (process.env.REMOTE_AGENTS_LINK_OID_CLAIM ?? '').trim() !== '';
-  return { proven: matches && claimConfigured, conflict: !matches };
+  const recorded = user.openidFederatedOid?.toLowerCase();
+  if (!claimConfigured || !recorded) return { proven: false, conflict: false };
+  const matches = recorded === oid.toLowerCase();
+  return { proven: matches, conflict: !matches };
 }
 
 /** Exact-domain check on a lowercase `preferred_username`; rejects whitespace, extra `@`, trailing dot. */

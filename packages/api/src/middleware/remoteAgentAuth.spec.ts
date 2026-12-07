@@ -1213,6 +1213,14 @@ describe('createRemoteAgentAuth', () => {
         );
       });
 
+      it('ignores a stale recorded oid once the claim env is removed (non-admin links)', async () => {
+        enable();
+        const user = cognitoUser({ openidFederatedOid: OTHER_OID });
+        const { deps, status } = await call(user);
+        expect(status).not.toHaveBeenCalled();
+        expect(deps.linkRemoteAgentOid).toHaveBeenCalledWith(user.id, OID);
+      });
+
       it('still links a non-admin with no recorded oid by username', async () => {
         enableOid();
         const user = cognitoUser();
