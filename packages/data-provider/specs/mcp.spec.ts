@@ -586,14 +586,29 @@ describe('MCP schemas', () => {
       expect(result.success).toBe(false);
     });
 
-    it('should reject the RFC 8707 resource opt-out from user-managed OAuth configuration', () => {
-      // Stripping it silently would save the server while discarding the requested
-      // opt-out, so the flow would keep sending `resource` with nothing telling the user.
+    it('should accept the RFC 8707 resource opt-out from user-managed OAuth configuration', () => {
+      // Users wiring an Entra-backed server from the UI need it: Entra v2.0 fails
+      // /authorize with invalid_target when `resource` and `scope` are both sent.
       const result = MCPServerUserInputSchema.safeParse({
         type: 'streamable-http',
         url: 'https://mcp-server.com/http',
         oauth: {
           send_resource_parameter: false,
+        },
+      });
+
+      expect(result.success).toBe(true);
+      if (result.success) {
+        expect(result.data.oauth?.send_resource_parameter).toBe(false);
+      }
+    });
+
+    it('should reject a non-boolean RFC 8707 resource opt-out from user-managed configuration', () => {
+      const result = MCPServerUserInputSchema.safeParse({
+        type: 'streamable-http',
+        url: 'https://mcp-server.com/http',
+        oauth: {
+          send_resource_parameter: 'false',
         },
       });
 

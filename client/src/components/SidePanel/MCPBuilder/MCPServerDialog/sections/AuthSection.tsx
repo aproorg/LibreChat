@@ -13,6 +13,7 @@ import {
 } from '@librechat/client';
 import type { MCPServerFormData } from '../hooks/useMCPServerForm';
 import { AuthTypeEnum, AuthorizationTypeEnum } from '../hooks/useMCPServerForm';
+import ResourceParameterField from './ResourceParameterField';
 import { useLocalize, useCopyToClipboard, useHasAccess } from '~/hooks';
 import { Collapse } from '~/components/ui';
 import { cn } from '~/utils';
@@ -312,6 +313,8 @@ export default function AuthSection({ isEditMode, serverName }: AuthSectionProps
               aria-labelledby="oauth-token-exchange-method-label"
             />
           </fieldset>
+
+          <ResourceParameterField />
 
           {/* Redirect URI */}
           {isEditMode && redirectUri && (

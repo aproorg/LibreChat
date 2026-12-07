@@ -2347,6 +2347,17 @@ describe('ServerConfigsDB', () => {
       expect(result?.oauth?.forward_audience_on_refresh).toBeUndefined();
       expect(result?.oauth?.skip_offline_access_consent_prompt).toBeUndefined();
     });
+
+    it('should keep the RFC 8707 resource opt-out on DB-backed user configs', async () => {
+      const config = createSSEConfig('Entra Resource Opt-Out Test', undefined, {
+        client_id: 'public-client-id',
+        send_resource_parameter: false,
+      });
+      const created = await serverConfigsDB.add('temp', config, userId);
+
+      const result = await serverConfigsDB.get(created.serverName, userId);
+      expect(result?.oauth?.send_resource_parameter).toBe(false);
+    });
   });
 
   describe('edge cases', () => {
