@@ -362,6 +362,10 @@ const startServer = async () => {
     createHealthcHandler({
       mongoose,
       useRedis: isEnabled(process.env.USE_REDIS),
+      /* Same rule as the Redis clients: several URIs or USE_REDIS_CLUSTER means cluster mode. */
+      redisIsCluster:
+        isEnabled(process.env.USE_REDIS_CLUSTER) ||
+        (process.env.REDIS_URI ?? '').split(',').filter(Boolean).length !== 1,
       /* Read per call: the clients are live bindings on the package, set once Redis connects. */
       getRedisClients: () => {
         const { ioredisClient, keyvRedisClient } = require('@librechat/api');
