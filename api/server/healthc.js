@@ -164,7 +164,12 @@ const createHealthcHandler = ({
 
     const body = Object.fromEntries(names.map((name, i) => [name, states[i]]));
     const failed = states.includes('fail');
-    const status = failed ? 'fail' : states.includes('unreachable') ? 'degraded' : 'ok';
+    let status = 'ok';
+    if (failed) {
+      status = 'fail';
+    } else if (states.includes('unreachable')) {
+      status = 'degraded';
+    }
     res.status(failed ? 503 : 200).json({ status, checks: body });
   };
 };
