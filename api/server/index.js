@@ -78,6 +78,7 @@ const {
   createScopedCors,
 } = require('@librechat/api');
 const { connectDb, indexSync } = require('~/db');
+const { createHealthcHandler } = require('./healthc');
 const {
   updateAccessPermissions,
   sweepOrphanedPreviews,
@@ -403,6 +404,23 @@ const startServer = async () => {
       useRedis: cacheConfig.USE_REDIS,
       ioredis: ioredisClient,
       keyv: keyvRedisClient,
+    }),
+  );
+  /* Deep dependency check for liveness probes: unlike the routes above, it fails when Mongo or Redis stop answering. */
+  app.get(
+    '/healthc',
+    createHealthcHandler({
+      mongoose,
+      useRedis: isEnabled(process.env.USE_REDIS),
+      /* Same rule as the Redis clients: several URIs or USE_REDIS_CLUSTER means cluster mode. */
+      redisIsCluster:
+        isEnabled(process.env.USE_REDIS_CLUSTER) ||
+        (process.env.REDIS_URI ?? '').split(',').filter(Boolean).length !== 1,
+      /* Read per call: the clients are live bindings on the package, set once Redis connects. */
+      getRedisClients: () => {
+        const { ioredisClient, keyvRedisClient } = require('@librechat/api');
+        return { ioredisClient, keyvRedisClient };
+      },
     }),
   );
 
