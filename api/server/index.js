@@ -66,8 +66,10 @@ const {
   bindSearch,
   startSearchBackground,
   createScopedCors,
+  cacheConfig,
 } = require('@librechat/api');
 const { connectDb, indexSync } = require('~/db');
+const { createHealthcHandler } = require('./healthc');
 const {
   updateAccessPermissions,
   sweepOrphanedPreviews,
@@ -355,6 +357,19 @@ const startServer = async () => {
     }
     return res.status(200).send('OK');
   });
+  /* Deep dependency check for liveness probes: unlike the routes above, it fails when Mongo or Redis stop answering. */
+  app.get(
+    '/healthc',
+    createHealthcHandler({
+      mongoose,
+      cacheConfig,
+      /* Read per call: the clients are live bindings on the package, set once Redis connects. */
+      getRedisClients: () => {
+        const { ioredisClient, keyvRedisClient } = require('@librechat/api');
+        return { ioredisClient, keyvRedisClient };
+      },
+    }),
+  );
 
   /* Middleware */
   app.use(requestContextMiddleware);
