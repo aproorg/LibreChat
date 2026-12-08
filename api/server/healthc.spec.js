@@ -1,8 +1,27 @@
-const { createHealthcHandler } = require('./healthc');
+const { createHealthcHandler, getRedisSettings, probeRedisDirect } = require('./healthc');
 
 jest.mock(
   '@librechat/data-schemas',
   () => ({ logger: { warn: jest.fn(), error: jest.fn(), info: jest.fn() } }),
+  { virtual: true },
+);
+
+const mockRedisInstances = [];
+jest.mock(
+  'ioredis',
+  () =>
+    jest.fn().mockImplementation((uri, options) => {
+      const client = {
+        uri,
+        options,
+        on: jest.fn(),
+        connect: jest.fn().mockResolvedValue(undefined),
+        ping: jest.fn().mockResolvedValue('PONG'),
+        disconnect: jest.fn(),
+      };
+      mockRedisInstances.push(client);
+      return client;
+    }),
   { virtual: true },
 );
 
@@ -27,12 +46,15 @@ const healthyRedis = () => ({
   keyvRedisClient: { isReady: true, ping: jest.fn().mockResolvedValue('PONG') },
 });
 
+const noRedis = { USE_REDIS: false };
+const standaloneRedis = { USE_REDIS: true, REDIS_URI: 'redis://:secret@redis-master:6379' };
+
 /** Independent probes default to "dependency answers", i.e. the app's connection is the suspect. */
 const run = async (deps) => {
   const res = makeRes();
   await createHealthcHandler({
     timeoutMs: 50,
-    useRedis: false,
+    cacheConfig: noRedis,
     getRedisClients: healthyRedis,
     probeMongo: jest.fn().mockResolvedValue(undefined),
     probeRedis: jest.fn().mockResolvedValue(undefined),
@@ -50,7 +72,7 @@ describe('/healthc', () => {
     });
 
     it('returns 200 when Mongo and Redis both answer', async () => {
-      const { code, body } = await run({ mongoose: makeMongoose(), useRedis: true });
+      const { code, body } = await run({ mongoose: makeMongoose(), cacheConfig: standaloneRedis });
       expect(code).toBe(200);
       expect(body.checks).toEqual({ mongo: 'ok', redis: 'ok' });
     });
@@ -58,14 +80,19 @@ describe('/healthc', () => {
     it('does not run independent probes when the app checks pass', async () => {
       const probeMongo = jest.fn();
       const probeRedis = jest.fn();
-      await run({ mongoose: makeMongoose(), useRedis: true, probeMongo, probeRedis });
+      await run({
+        mongoose: makeMongoose(),
+        cacheConfig: standaloneRedis,
+        probeMongo,
+        probeRedis,
+      });
       expect(probeMongo).not.toHaveBeenCalled();
       expect(probeRedis).not.toHaveBeenCalled();
     });
 
     it('does not touch Redis when it is disabled', async () => {
       const getRedisClients = jest.fn(healthyRedis);
-      await run({ mongoose: makeMongoose(), useRedis: false, getRedisClients });
+      await run({ mongoose: makeMongoose(), getRedisClients });
       expect(getRedisClients).not.toHaveBeenCalled();
     });
 
@@ -90,12 +117,7 @@ describe('/healthc', () => {
       expect(body.checks.mongo).toBe('fail');
     });
 
-    it('returns 503 when the Mongo command never answers', async () => {
-      const { code } = await run({ mongoose: makeMongoose({ command: jest.fn(never) }) });
-      expect(code).toBe(503);
-    });
-
-    it('returns 503 when only one of the concurrent pings hits a dead connection', async () => {
+    it('returns 503 when one ping errors on a dead connection and the others succeed', async () => {
       const command = jest
         .fn()
         .mockResolvedValueOnce({ ok: 1 })
@@ -105,11 +127,20 @@ describe('/healthc', () => {
       expect(code).toBe(503);
     });
 
+    it('returns 503 when one ping errors and the others merely time out', async () => {
+      const command = jest
+        .fn()
+        .mockRejectedValueOnce(new Error('connection 4506 closed'))
+        .mockImplementation(never);
+      const { code } = await run({ mongoose: makeMongoose({ command }) });
+      expect(code).toBe(503);
+    });
+
     it('returns 503 and names only Redis when Redis is down for the app but Mongo is fine', async () => {
       const getRedisClients = () => ({ ...healthyRedis(), ioredisClient: { status: 'end' } });
       const { code, body } = await run({
         mongoose: makeMongoose(),
-        useRedis: true,
+        cacheConfig: standaloneRedis,
         getRedisClients,
       });
       expect(code).toBe(503);
@@ -121,13 +152,21 @@ describe('/healthc', () => {
         ...healthyRedis(),
         ioredisClient: { status: 'ready', ping: jest.fn(never) },
       });
-      const { code } = await run({ mongoose: makeMongoose(), useRedis: true, getRedisClients });
+      const { code } = await run({
+        mongoose: makeMongoose(),
+        cacheConfig: standaloneRedis,
+        getRedisClients,
+      });
       expect(code).toBe(503);
     });
 
     it('returns 503 when the Keyv client is not ready', async () => {
       const getRedisClients = () => ({ ...healthyRedis(), keyvRedisClient: { isReady: false } });
-      const { code } = await run({ mongoose: makeMongoose(), useRedis: true, getRedisClients });
+      const { code } = await run({
+        mongoose: makeMongoose(),
+        cacheConfig: standaloneRedis,
+        getRedisClients,
+      });
       expect(code).toBe(503);
     });
 
@@ -136,13 +175,21 @@ describe('/healthc', () => {
         ...healthyRedis(),
         keyvRedisClient: { isReady: true, ping: jest.fn(never) },
       });
-      const { code } = await run({ mongoose: makeMongoose(), useRedis: true, getRedisClients });
+      const { code } = await run({
+        mongoose: makeMongoose(),
+        cacheConfig: standaloneRedis,
+        getRedisClients,
+      });
       expect(code).toBe(503);
     });
 
     it('returns 503 when the Keyv client is missing', async () => {
       const getRedisClients = () => ({ ...healthyRedis(), keyvRedisClient: null });
-      const { code } = await run({ mongoose: makeMongoose(), useRedis: true, getRedisClients });
+      const { code } = await run({
+        mongoose: makeMongoose(),
+        cacheConfig: standaloneRedis,
+        getRedisClients,
+      });
       expect(code).toBe(503);
     });
   });
@@ -150,13 +197,48 @@ describe('/healthc', () => {
   describe('Keyv client shapes', () => {
     it('accepts a cluster client that exposes only isOpen', async () => {
       const getRedisClients = () => ({ ...healthyRedis(), keyvRedisClient: { isOpen: true } });
-      const { code } = await run({ mongoose: makeMongoose(), useRedis: true, getRedisClients });
+      const { code } = await run({
+        mongoose: makeMongoose(),
+        cacheConfig: standaloneRedis,
+        getRedisClients,
+      });
       expect(code).toBe(200);
     });
 
     it('rejects a cluster client whose isOpen is false', async () => {
       const getRedisClients = () => ({ ...healthyRedis(), keyvRedisClient: { isOpen: false } });
-      const { code } = await run({ mongoose: makeMongoose(), useRedis: true, getRedisClients });
+      const { code } = await run({
+        mongoose: makeMongoose(),
+        cacheConfig: standaloneRedis,
+        getRedisClients,
+      });
+      expect(code).toBe(503);
+    });
+  });
+
+  describe('a busy pool (restart would add load)', () => {
+    it('stays 200 and reports slow when every ping times out on a connected pool', async () => {
+      const probeMongo = jest.fn().mockResolvedValue(undefined);
+      const { code, body } = await run({
+        mongoose: makeMongoose({ command: jest.fn(never) }),
+        probeMongo,
+      });
+      expect(code).toBe(200);
+      expect(body).toEqual({ status: 'degraded', checks: { mongo: 'slow' } });
+      expect(probeMongo).not.toHaveBeenCalled();
+    });
+
+    it('stays 200 when only some pings time out and none error', async () => {
+      const command = jest.fn().mockResolvedValueOnce({ ok: 1 }).mockImplementation(never);
+      const { code, body } = await run({ mongoose: makeMongoose({ command }) });
+      expect(code).toBe(200);
+      expect(body.checks.mongo).toBe('slow');
+    });
+
+    it('does not treat a timeout as slow when Mongoose is disconnected', async () => {
+      const { code } = await run({
+        mongoose: makeMongoose({ readyState: 0, command: jest.fn(never) }),
+      });
       expect(code).toBe(503);
     });
   });
@@ -195,7 +277,7 @@ describe('/healthc', () => {
       const probeRedis = jest.fn().mockRejectedValue(new Error('ECONNREFUSED'));
       const { code, body } = await run({
         mongoose: makeMongoose(),
-        useRedis: true,
+        cacheConfig: standaloneRedis,
         getRedisClients,
         probeRedis,
       });
@@ -208,7 +290,7 @@ describe('/healthc', () => {
       const getRedisClients = () => ({ ...healthyRedis(), ioredisClient: { status: 'end' } });
       const { code, body } = await run({
         mongoose: makeMongoose({ command }),
-        useRedis: true,
+        cacheConfig: standaloneRedis,
         getRedisClients,
         probeRedis: jest.fn().mockRejectedValue(new Error('ECONNREFUSED')),
       });
@@ -221,14 +303,82 @@ describe('/healthc', () => {
       const probeRedis = jest.fn();
       const { code, body } = await run({
         mongoose: makeMongoose(),
-        useRedis: true,
-        redisIsCluster: true,
+        cacheConfig: { ...standaloneRedis, USE_REDIS_CLUSTER: true },
         getRedisClients,
         probeRedis,
       });
       expect(code).toBe(503);
       expect(body.checks.redis).toBe('fail');
       expect(probeRedis).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('Redis settings and the independent Redis probe', () => {
+    beforeEach(() => {
+      mockRedisInstances.length = 0;
+    });
+
+    it('takes credentials from the URI when present', () => {
+      const { options } = getRedisSettings({
+        REDIS_URI: 'redis://user:pw@redis-master:6379',
+        REDIS_USERNAME: 'ignored',
+        REDIS_PASSWORD: 'ignored',
+      });
+      expect(options.username).toBe('user');
+      expect(options.password).toBe('pw');
+    });
+
+    it('falls back to REDIS_USERNAME and REDIS_PASSWORD when the URI has none', () => {
+      const { options } = getRedisSettings({
+        REDIS_URI: 'redis://redis-master:6379',
+        REDIS_USERNAME: 'svc',
+        REDIS_PASSWORD: 'env-pw',
+      });
+      expect(options.username).toBe('svc');
+      expect(options.password).toBe('env-pw');
+    });
+
+    it('uses TLS with the configured CA for rediss: and none otherwise', () => {
+      const tls = getRedisSettings({ REDIS_URI: 'rediss://redis:6380', REDIS_CA: 'CA-PEM' });
+      expect(tls.options.tls).toEqual({ ca: 'CA-PEM' });
+      const plain = getRedisSettings({ REDIS_URI: 'redis://redis:6379', REDIS_CA: 'CA-PEM' });
+      expect(plain.options.tls).toBeUndefined();
+    });
+
+    it('detects cluster mode like the Redis clients: several URIs or USE_REDIS_CLUSTER', () => {
+      expect(getRedisSettings({ REDIS_URI: 'redis://a:6379' }).isCluster).toBe(false);
+      expect(getRedisSettings({ REDIS_URI: 'redis://a:6379,redis://b:6379' }).isCluster).toBe(true);
+      expect(
+        getRedisSettings({ REDIS_URI: 'redis://a:6379', USE_REDIS_CLUSTER: true }).isCluster,
+      ).toBe(true);
+    });
+
+    it('builds the probe client with the same credentials and CA, and pings once', async () => {
+      const settings = getRedisSettings({
+        REDIS_URI: 'rediss://redis-master:6380',
+        REDIS_USERNAME: 'svc',
+        REDIS_PASSWORD: 'env-pw',
+        REDIS_CA: 'CA-PEM',
+      });
+      await probeRedisDirect(settings, 50)();
+      const [client] = mockRedisInstances;
+      expect(client.uri).toBe('rediss://redis-master:6380');
+      expect(client.options).toMatchObject({
+        username: 'svc',
+        password: 'env-pw',
+        tls: { ca: 'CA-PEM' },
+        lazyConnect: true,
+        retryStrategy: expect.any(Function),
+      });
+      expect(client.ping).toHaveBeenCalledTimes(1);
+      expect(client.disconnect).toHaveBeenCalled();
+    });
+
+    it('omits credentials the app would not send', async () => {
+      await probeRedisDirect(getRedisSettings({ REDIS_URI: 'redis://redis-master:6379' }), 50)();
+      expect(mockRedisInstances[0].options).not.toHaveProperty('username');
+      expect(mockRedisInstances[0].options).not.toHaveProperty('password');
+      expect(mockRedisInstances[0].options).not.toHaveProperty('tls');
     });
   });
 });
