@@ -2,6 +2,8 @@ const mongoose = require('mongoose');
 const {
   isEnabled,
   ensureOidcSharedGroup,
+  getOpenIdIssuer,
+  getIssuerBoundConditions,
   AccessControlService,
   ensureDirectoryPrincipalUser,
 } = require('@librechat/api');
@@ -343,7 +345,9 @@ const ensurePrincipalExists = async function (principal) {
     if (typeof openidId !== 'string' || openidId.trim() === '') {
       throw new Error('OIDC user principals must have a valid idOnTheSource');
     }
-    const user = await db.findUser({ openidId }, '_id');
+    /** Bound to the login issuer: one tenant can hold the same sub under two issuers. */
+    const conditions = getIssuerBoundConditions('openidId', openidId, getOpenIdIssuer());
+    const user = conditions.length > 0 ? await db.findUser({ $or: conditions }, '_id') : null;
     if (!user) {
       throw new Error('User principal not found');
     }
