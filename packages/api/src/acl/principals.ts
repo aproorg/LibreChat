@@ -210,6 +210,8 @@ interface PermissionPrincipalMethods extends PermissionPrincipalStorage {
     sub: string,
     signal?: AbortSignal,
   ) => Promise<PermissionGraphClient>;
+  /** Finds the user whose sign-in id (openidId) is the one given, within the login issuer. */
+  findOidcUser?: (openidId: string) => Promise<{ id: string } | null>;
   /** SDK retries sleep without observing abort; strict verification does not retry. */
   retryOptions: object[];
   includeOwners: boolean;
@@ -286,6 +288,16 @@ export async function preparePermissionPrincipals(
       throw new InvalidPrincipalError('Unsupported principal type');
     }
     const user = principal.type === PrincipalType.USER;
+    /** Resolved by sign-in id only; a body id, name or email is ignored and no user is created. */
+    if (user && principal.source === 'oidc') {
+      const openidId = principal.idOnTheSource;
+      if (typeof openidId !== 'string' || openidId.trim() === '') {
+        throw new InvalidPrincipalError('OIDC user principals must have a valid idOnTheSource');
+      }
+      const stored = await methods.findOidcUser?.(openidId);
+      if (!stored) throw new InvalidPrincipalError('User principal not found');
+      return { id: stored.id };
+    }
     if (principal.id) {
       const id = validateLocalPrincipalId(principal.id);
       const stored = await (user
