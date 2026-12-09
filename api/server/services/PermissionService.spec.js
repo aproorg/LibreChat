@@ -336,6 +336,86 @@ describe('PermissionService', () => {
       expect(unchangedUser.idOnTheSource).toBeUndefined();
     });
 
+    describe('oidc user principals', () => {
+      const principal = (overrides = {}) => ({
+        type: PrincipalType.USER,
+        source: 'oidc',
+        idOnTheSource: 'sub-alice',
+        ...overrides,
+      });
+
+      test('resolves the user whose openidId is the given id', async () => {
+        const alice = await User.create({
+          name: 'ACL Principal Oidc Alice',
+          email: 'acl-principal-oidc-alice@example.com',
+          openidId: 'sub-alice',
+        });
+        await User.create({
+          name: 'ACL Principal Oidc Bob',
+          email: 'acl-principal-oidc-bob@example.com',
+          openidId: 'sub-bob',
+        });
+
+        expect(await ensurePrincipalExists(principal())).toBe(alice._id.toString());
+      });
+
+      test('rejects an unknown id without creating a user', async () => {
+        await expect(
+          ensurePrincipalExists(principal({ idOnTheSource: 'sub-nobody' })),
+        ).rejects.toThrow('User principal not found');
+        expect(await User.countDocuments({ email: /acl-principal/i })).toBe(0);
+      });
+
+      test('does not match by email, name or chat id', async () => {
+        const carol = await User.create({
+          name: 'ACL Principal Oidc Carol',
+          email: 'acl-principal-oidc-carol@example.com',
+          openidId: 'sub-carol',
+        });
+        for (const idOnTheSource of [carol.email, carol.name, carol._id.toString()]) {
+          await expect(ensurePrincipalExists(principal({ idOnTheSource }))).rejects.toThrow(
+            'User principal not found',
+          );
+        }
+      });
+
+      test('ignores a body id and rejects missing, empty or non-string ids', async () => {
+        const dave = await User.create({
+          name: 'ACL Principal Oidc Dave',
+          email: 'acl-principal-oidc-dave@example.com',
+          openidId: 'sub-dave',
+        });
+        const erin = await User.create({
+          name: 'ACL Principal Oidc Erin',
+          email: 'acl-principal-oidc-erin@example.com',
+        });
+        expect(
+          await ensurePrincipalExists(
+            principal({ idOnTheSource: 'sub-dave', id: erin._id.toString() }),
+          ),
+        ).toBe(dave._id.toString());
+        for (const bad of [undefined, '', '  ', 5, { $ne: null }]) {
+          await expect(ensurePrincipalExists(principal({ idOnTheSource: bad }))).rejects.toThrow(
+            'valid idOnTheSource',
+          );
+        }
+      });
+
+      test('rejects an id held by a user outside the current request context', async () => {
+        await User.create({
+          name: 'ACL Principal Oidc Outside',
+          email: 'acl-principal-oidc-outside@example.com',
+          openidId: 'sub-outside',
+          tenantId: 'tenant-b',
+        });
+        await expect(
+          tenantStorage.run({ tenantId: 'tenant-a' }, async () =>
+            ensurePrincipalExists(principal({ idOnTheSource: 'sub-outside' })),
+          ),
+        ).rejects.toThrow('User principal not found');
+      });
+    });
+
     test('rejects a local group id outside the current request context', async () => {
       const outsideGroup = await Group.create({
         name: 'ACL Principal Outside Group',

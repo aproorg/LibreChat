@@ -331,6 +331,7 @@ const getResourcePermissions = async (req, res) => {
           avatar: result.userInfo.avatar,
           source: !result.userInfo._id ? 'entra' : 'local',
           idOnTheSource: result.userInfo.idOnTheSource || result.userInfo._id.toString(),
+          openidId: result.userInfo.openidId,
           accessRoleId: result.accessRoleId,
           ...getInsightsPrincipalState({
             principalType: PrincipalType.USER,
