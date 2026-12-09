@@ -41,6 +41,7 @@ export interface PrincipalSearchDeps {
     query: string,
     limitPerType: number,
     types: SearchablePrincipalType[],
+    options?: { withOpenidId: true },
   ) => Promise<TPrincipalSearchResult[]>;
   calculateRelevanceScore: (item: TPrincipalSearchResult, query: string) => number;
   sortPrincipalsByRelevance: (results: ScoredPrincipal[]) => ScoredPrincipal[];
@@ -270,7 +271,11 @@ export function createPrincipalSearch(deps: PrincipalSearchDeps): PrincipalSearc
       const searchLimit = Math.min(Math.max(1, parseInt(String(limit)) || 10), 50);
       const types = req.principalSearchTypes ?? [];
 
-      const localResults = await deps.searchPrincipals(query, searchLimit, types);
+      /** openidId is opt-in: it is every user's sign-in id, only the skills share dialog needs it. */
+      const localResults =
+        req.query.withOpenidId === 'true'
+          ? await deps.searchPrincipals(query, searchLimit, types, { withOpenidId: true })
+          : await deps.searchPrincipals(query, searchLimit, types);
       const entraResults = await findEntraPrincipals({
         req,
         query,

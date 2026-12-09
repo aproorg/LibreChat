@@ -2,6 +2,8 @@ const mongoose = require('mongoose');
 const {
   isEnabled,
   ensureOidcSharedGroup,
+  getOpenIdIssuer,
+  getIssuerBoundConditions,
   AccessControlService,
   ensureDirectoryPrincipalUser,
 } = require('@librechat/api');
@@ -328,13 +330,28 @@ const getAvailableRoles = async ({ resourceType }) => {
  * @param {string} [principal.id] - Local database ID (null for Entra ID principals not yet synced)
  * @param {string} principal.name - Display name
  * @param {string} [principal.email] - Email address
- * @param {string} [principal.source] - 'local' or 'entra'
- * @param {string} [principal.idOnTheSource] - Entra ID object ID for external principals
+ * @param {string} [principal.source] - 'local', 'entra' or 'oidc'
+ * @param {string} [principal.idOnTheSource] - Entra ID object ID for external principals, or the sign-in id (openidId) for 'oidc'
  * @returns {Promise<string|null>} Returns the principalId for database operations, null for public
  */
 const ensurePrincipalExists = async function (principal) {
   if (principal.type === PrincipalType.PUBLIC) {
     return null;
+  }
+
+  /** Resolved by sign-in id only; a body id, name or email is ignored and no user is created. */
+  if (principal.type === PrincipalType.USER && principal.source === 'oidc') {
+    const openidId = principal.idOnTheSource;
+    if (typeof openidId !== 'string' || openidId.trim() === '') {
+      throw new Error('OIDC user principals must have a valid idOnTheSource');
+    }
+    /** Bound to the login issuer: one tenant can hold the same sub under two issuers. */
+    const conditions = getIssuerBoundConditions('openidId', openidId, getOpenIdIssuer());
+    const user = conditions.length > 0 ? await db.findUser({ $or: conditions }, '_id') : null;
+    if (!user) {
+      throw new Error('User principal not found');
+    }
+    return user._id.toString();
   }
 
   if (principal.type === PrincipalType.USER && principal.id) {

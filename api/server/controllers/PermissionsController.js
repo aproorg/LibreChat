@@ -331,6 +331,8 @@ const getResourcePermissions = async (req, res) => {
           avatar: result.userInfo.avatar,
           source: !result.userInfo._id ? 'entra' : 'local',
           idOnTheSource: result.userInfo.idOnTheSource || result.userInfo._id.toString(),
+          /** The skills share dialog matches picked people by sign-in id; other types never see it. */
+          ...(resourceType === ResourceType.SKILL && { openidId: result.userInfo.openidId }),
           accessRoleId: result.accessRoleId,
           ...getInsightsPrincipalState({
             principalType: PrincipalType.USER,
@@ -480,7 +482,10 @@ const getUserEffectivePermissions = async (req, res) => {
  * @route GET /api/permissions/search-principals
  */
 const searchPrincipals = createPrincipalSearch({
-  searchPrincipals: db.searchPrincipals,
+  searchPrincipals: (query, limit, types, options) =>
+    options
+      ? db.searchPrincipals(query, limit, types, undefined, options)
+      : db.searchPrincipals(query, limit, types),
   calculateRelevanceScore: db.calculateRelevanceScore,
   sortPrincipalsByRelevance: db.sortPrincipalsByRelevance,
   entraIdPrincipalFeatureEnabled,

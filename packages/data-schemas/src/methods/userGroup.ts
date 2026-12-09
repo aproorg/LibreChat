@@ -256,7 +256,8 @@ export function createUserGroupMethods(
     limitPerType?: number,
     typeFilter?: Array<PrincipalType.USER | PrincipalType.GROUP | PrincipalType.ROLE> | null,
     session?: ClientSession,
-  ) => Promise<TPrincipalSearchResult[]>;
+    options?: { withOpenidId?: boolean },
+  ) => Promise<Array<TPrincipalSearchResult & { openidId?: string }>>;
   calculateRelevanceScore: (item: TPrincipalSearchResult, searchPattern: string) => number;
   sortPrincipalsByRelevance: <
     T extends { _searchScore?: number; type: string; name?: string; email?: string },
@@ -1083,9 +1084,17 @@ export function createUserGroupMethods(
   function transformUserToTPrincipalSearchResult(
     user: Pick<
       IUser,
-      'id' | 'name' | 'email' | 'username' | 'avatar' | 'provider' | 'idOnTheSource' | 'role'
+      | 'id'
+      | 'name'
+      | 'email'
+      | 'username'
+      | 'avatar'
+      | 'provider'
+      | 'idOnTheSource'
+      | 'openidId'
+      | 'role'
     >,
-  ): TPrincipalSearchResult {
+  ): TPrincipalSearchResult & { openidId?: string } {
     return {
       id: user.id,
       type: PrincipalType.USER,
@@ -1096,6 +1105,7 @@ export function createUserGroupMethods(
       provider: user.provider,
       source: 'local',
       idOnTheSource: user.idOnTheSource || user.id,
+      ...(user.openidId && { openidId: user.openidId }),
       isAdmin: user.role === SystemRoles.ADMIN,
     };
   }
@@ -1133,18 +1143,21 @@ export function createUserGroupMethods(
     limitPerType: number = 10,
     typeFilter: Array<PrincipalType.USER | PrincipalType.GROUP | PrincipalType.ROLE> | null = null,
     session?: ClientSession,
-  ): Promise<TPrincipalSearchResult[]> {
+    options: { withOpenidId?: boolean } = {},
+  ): Promise<Array<TPrincipalSearchResult & { openidId?: string }>> {
     if (!searchPattern || searchPattern.trim().length === 0) {
       return [];
     }
 
     const trimmedPattern = searchPattern.trim();
     const escapedPattern = escapeRegExp(trimmedPattern);
-    const promises: Promise<TPrincipalSearchResult[]>[] = [];
+    const promises: Promise<Array<TPrincipalSearchResult & { openidId?: string }>>[] = [];
 
     if (!typeFilter || typeFilter.includes(PrincipalType.USER)) {
       /** Note: searchUsers is imported from ~/models and needs to be passed in or implemented */
-      const userFields = 'name email username avatar provider idOnTheSource role';
+      const userFields = `name email username avatar provider idOnTheSource ${
+        options.withOpenidId ? 'openidId ' : ''
+      }role`;
       /** For now, we'll use a direct query instead of searchUsers */
       const User = mongoose.models.User as Model<IUser>;
       const regex = new RegExp(escapedPattern, 'i');
@@ -1169,6 +1182,7 @@ export function createUserGroupMethods(
               avatar: user.avatar,
               provider: user.provider,
               idOnTheSource: user.idOnTheSource,
+              openidId: options.withOpenidId ? user.openidId : undefined,
               role: user.role,
             }),
           ),

@@ -1597,6 +1597,31 @@ describe('userGroup methods', () => {
       expect(userResults[0].isAdmin).toBe(true);
     });
 
+    it('returns openidId only when asked, and never for users without one', async () => {
+      await User.create({
+        name: 'Oidc Olivia',
+        email: 'olivia@test.com',
+        username: 'olivia',
+        password: 'password123',
+        provider: 'openid',
+        openidId: 'sub-olivia',
+      });
+
+      const plain = await methods.searchPrincipals('olivia', 10, [PrincipalType.USER]);
+      expect(plain).toHaveLength(1);
+      expect(plain[0]).not.toHaveProperty('openidId');
+
+      const asked = await methods.searchPrincipals('olivia', 10, [PrincipalType.USER], undefined, {
+        withOpenidId: true,
+      });
+      expect(asked[0].openidId).toBe('sub-olivia');
+
+      const [alice] = await methods.searchPrincipals('alice', 10, [PrincipalType.USER], undefined, {
+        withOpenidId: true,
+      });
+      expect(alice).not.toHaveProperty('openidId');
+    });
+
     it('finds matching groups', async () => {
       const results = await methods.searchPrincipals('alpha');
       const groupResults = results.filter((r) => r.type === PrincipalType.GROUP);
