@@ -1,6 +1,8 @@
 const mongoose = require('mongoose');
 const {
   isEnabled,
+  getOpenIdIssuer,
+  getIssuerBoundConditions,
   AccessControlService,
   ensureOidcSharedGroup,
   createPrincipalService,
@@ -308,6 +310,12 @@ const principalService = createPrincipalService({
   findPermissionUser: (...args) => db.findPermissionUser(...args),
   findPermissionGroup: (...args) => db.findPermissionGroup(...args),
   persistPermissionPrincipals: (...args) => db.persistPermissionPrincipals(...args),
+  /** Bound to the login issuer: one tenant can hold the same sub under two issuers. */
+  findOidcUser: async (openidId) => {
+    const conditions = getIssuerBoundConditions('openidId', openidId, getOpenIdIssuer());
+    const user = conditions.length > 0 ? await db.findUser({ $or: conditions }, '_id') : null;
+    return user ? { id: user._id.toString() } : null;
+  },
   createClient: createGraphClient,
   retryOptions: [new RetryHandlerOptions(0, 0)],
   get includeOwners() {

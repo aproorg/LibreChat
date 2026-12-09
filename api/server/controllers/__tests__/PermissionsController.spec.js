@@ -138,6 +138,45 @@ describe('PermissionsController', () => {
     );
   });
 
+  describe('searchPrincipals — openidId opt-in', () => {
+    const allowUsers = createPeoplePickerAccess({
+      getRoleByName: async () => ({
+        permissions: {
+          [PermissionTypes.PEOPLE_PICKER]: {
+            [Permissions.VIEW_USERS]: true,
+            [Permissions.VIEW_GROUPS]: false,
+            [Permissions.VIEW_ROLES]: false,
+          },
+        },
+      }),
+    });
+
+    beforeEach(() => {
+      db.searchPrincipals.mockResolvedValue([]);
+      db.calculateRelevanceScore.mockReturnValue(50);
+      db.sortPrincipalsByRelevance.mockImplementation((results) => results);
+    });
+
+    it('asks for openidId only with withOpenidId=true', async () => {
+      const req = createMockReq({ query: { q: 'al', withOpenidId: 'true' } });
+      await allowUsers(req, createMockRes(), () => searchPrincipals(req, createMockRes()));
+
+      expect(db.searchPrincipals).toHaveBeenCalledWith('al', 20, [PrincipalType.USER], undefined, {
+        withOpenidId: true,
+      });
+    });
+
+    it.each([{ q: 'al' }, { q: 'al', withOpenidId: 'false' }, { q: 'al', withOpenidId: '1' }])(
+      'does not ask for openidId with %j',
+      async (query) => {
+        const req = createMockReq({ query });
+        await allowUsers(req, createMockRes(), () => searchPrincipals(req, createMockRes()));
+
+        expect(db.searchPrincipals).toHaveBeenCalledWith('al', 20, [PrincipalType.USER]);
+      },
+    );
+  });
+
   describe('getResourcePermissions — principal details', () => {
     const currentTenantId = 'tenant-a';
     const otherTenantId = 'tenant-b';
@@ -239,6 +278,38 @@ describe('PermissionsController', () => {
           email: 'current-group@example.com',
         }),
       ]);
+    });
+
+    describe('openidId read-back', () => {
+      const row = {
+        principalType: PrincipalType.USER,
+        accessRoleId: AccessRoleIds.SKILL_VIEWER,
+        userInfo: { _id: userId, name: 'Sub User', email: 'sub@example.com', openidId: 'sub-1' },
+      };
+
+      it('returns openidId on user principals of a skill', async () => {
+        db.aggregateAclEntries.mockResolvedValue([row]);
+        const req = createMockReq({
+          params: { resourceType: ResourceType.SKILL, resourceId: 'skill-1' },
+        });
+        const res = createMockRes();
+
+        await getResourcePermissions(req, res);
+
+        expect(res.json.mock.calls[0][0].principals[0].openidId).toBe('sub-1');
+      });
+
+      it('leaves openidId out for other resource types', async () => {
+        db.aggregateAclEntries.mockResolvedValue([row]);
+        const req = createMockReq();
+        const res = createMockRes();
+
+        await getResourcePermissions(req, res);
+
+        expect(res.status).toHaveBeenCalledWith(200);
+        expect(res.json.mock.calls[0][0].principals[0]).not.toHaveProperty('openidId');
+        expect(JSON.stringify(res.json.mock.calls[0][0])).not.toContain('sub-1');
+      });
     });
   });
 
@@ -827,5 +898,70 @@ describe('PermissionsController', () => {
         expect.any(Error),
       );
     });
+  });
+  describe('updateResourcePermissions — oidc user principals', () => {
+    const resolvedId = new mongoose.Types.ObjectId().toString();
+    const otherId = new mongoose.Types.ObjectId().toString();
+    const { preparePermissionPrincipals } = require('~/server/services/PermissionService');
+    const oidcUser = (sub, extra = {}) => ({
+      type: PrincipalType.USER,
+      source: 'oidc',
+      idOnTheSource: sub,
+      accessRoleId: AccessRoleIds.SKILL_VIEWER,
+      ...extra,
+    });
+    const put = async (updated) => {
+      const req = createMockReq({
+        params: { resourceType: ResourceType.SKILL, resourceId: 'skill-1' },
+        body: { updated, removed: [] },
+      });
+      const res = createMockRes();
+      await updateResourcePermissions(req, res);
+      return res;
+    };
+
+    beforeEach(() => {
+      mockBulkUpdateResourcePermissions.mockResolvedValue({
+        granted: [],
+        updated: [],
+        revoked: [],
+        errors: [],
+      });
+    });
+
+    it('skips an unknown oidc user and still applies the other principals', async () => {
+      /** Preparation drops a principal it cannot resolve; the rest is applied. */
+      preparePermissionPrincipals.mockImplementationOnce(async (principals) =>
+        principals
+          .filter((p) => p.idOnTheSource !== 'sub-unknown')
+          .map((p) => ({ ...p, id: p.idOnTheSource === 'sub-known' ? resolvedId : otherId })),
+      );
+
+      await put([oidcUser('sub-unknown'), oidcUser('sub-known'), oidcUser('sub-other')]);
+
+      const { updatedPrincipals } = mockBulkUpdateResourcePermissions.mock.calls[0][0];
+      expect(updatedPrincipals.map((p) => p.id)).toEqual([resolvedId, otherId]);
+    });
+
+    it.each([undefined, 'groups'])(
+      'hands the sign-in id to preparation, which resolves by it alone (groups claim %s)',
+      async (claim) => {
+        mockGetAppConfig.mockResolvedValue({ config: { openidGroupsClaim: claim } });
+        preparePermissionPrincipals.mockImplementationOnce(async (principals) =>
+          principals.map((p) => ({ ...p, id: resolvedId })),
+        );
+
+        await put([
+          oidcUser('sub-known', { id: otherId, name: 'Mallory', email: 'mallory@example.com' }),
+        ]);
+
+        const { updatedPrincipals } = mockBulkUpdateResourcePermissions.mock.calls[0][0];
+        expect(updatedPrincipals).toHaveLength(1);
+        expect(updatedPrincipals[0].id).toBe(resolvedId);
+        expect(preparePermissionPrincipals.mock.calls.at(-1)[0]).toEqual([
+          expect.objectContaining({ source: 'oidc', idOnTheSource: 'sub-known' }),
+        ]);
+      },
+    );
   });
 });
