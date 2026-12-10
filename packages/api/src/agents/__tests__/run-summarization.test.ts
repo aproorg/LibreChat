@@ -4160,7 +4160,7 @@ describe('toolOutputReferences gating', () => {
     const callArgs = await callAndCaptureRunConfig({
       overrides: { codeEnvAvailable: true },
     });
-    expect(callArgs.toolOutputReferences).toEqual({ enabled: true });
+    expect(callArgs.toolOutputReferences).toEqual({ enabled: true, maxTotalSize: 5_000_000 });
   });
 
   it('omits toolOutputReferences when codeEnvAvailable is false', async () => {
@@ -4189,7 +4189,7 @@ describe('toolOutputReferences gating', () => {
 
     const createMock = Run.create as jest.Mock;
     const callArgs = createMock.mock.calls[0][0] as Record<string, unknown>;
-    expect(callArgs.toolOutputReferences).toEqual({ enabled: true });
+    expect(callArgs.toolOutputReferences).toEqual({ enabled: true, maxTotalSize: 5_000_000 });
   });
 
   it('enables toolOutputReferences when only a subagent has codeEnvAvailable=true', async () => {
@@ -4220,7 +4220,7 @@ describe('toolOutputReferences gating', () => {
 
     const createMock = Run.create as jest.Mock;
     const callArgs = createMock.mock.calls[0][0] as Record<string, unknown>;
-    expect(callArgs.toolOutputReferences).toEqual({ enabled: true });
+    expect(callArgs.toolOutputReferences).toEqual({ enabled: true, maxTotalSize: 5_000_000 });
   });
 
   it('enables toolOutputReferences when a transitively-nested subagent has codeEnvAvailable=true', async () => {
@@ -4253,7 +4253,7 @@ describe('toolOutputReferences gating', () => {
 
     const createMock = Run.create as jest.Mock;
     const callArgs = createMock.mock.calls[0][0] as Record<string, unknown>;
-    expect(callArgs.toolOutputReferences).toEqual({ enabled: true });
+    expect(callArgs.toolOutputReferences).toEqual({ enabled: true, maxTotalSize: 5_000_000 });
   });
 
   it('enables tool output references from a lazy graph member metadata descriptor', async () => {
@@ -4285,7 +4285,7 @@ describe('toolOutputReferences gating', () => {
 
     const createMock = Run.create as jest.Mock;
     const callArgs = createMock.mock.calls[0][0] as Record<string, unknown>;
-    expect(callArgs.toolOutputReferences).toEqual({ enabled: true });
+    expect(callArgs.toolOutputReferences).toEqual({ enabled: true, maxTotalSize: 5_000_000 });
     /**
      * Stateful routing is intentionally agent-scoped. A lazy graph member must
      * not promote its execution profile into run-global SDK configuration.
