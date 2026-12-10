@@ -2986,7 +2986,10 @@ export async function createRun({
       traceContext: resolveRunTraceContext({ agents, conversationId, requestBody, traceContext }),
     }),
     ...(enableToolOutputReferences && {
-      toolOutputReferences: { enabled: true },
+      // The registry's default total is 800k chars for the whole run (parent and subagents). Past it the oldest
+      // output is evicted on every new one, its tool message loses the `[ref: ...]` prefix in the next request,
+      // and a history that changes every step never reads the prompt cache. 5M is the SDK's ceiling.
+      toolOutputReferences: { enabled: true, maxTotalSize: 5_000_000 },
     }),
     // Only resumable callers enable real approval interrupts. The PreToolUse policy
     // hook stays in `hooks` for headless callers, where `ask` fails closed.
