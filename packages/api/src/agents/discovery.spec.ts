@@ -1825,9 +1825,13 @@ describe('resolveSubagents', () => {
     ]
       .map(([message]) => String(message))
       .join('\n');
-    for (const id of ['denied', 'missing', 'broken']) {
-      expect(logged).toContain(id);
-    }
+    expect(logged).toContain('lacks VIEW access to agent denied');
+    expect(logged).toContain('Agent missing not found');
+    expect(logged).toContain('Error processing subagent broken');
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringContaining('broken'),
+      expect.objectContaining({ message: 'setup failed' }),
+    );
     expect(onAgentInitialized).toHaveBeenCalledTimes(1);
   });
 
@@ -2021,6 +2025,19 @@ describe('resolveSubagents', () => {
     controller.abort(reason);
 
     await expect(run([makeHost('A', ['B'])], { signal: controller.signal })).rejects.toBe(reason);
+  });
+
+  it('stops between nesting levels when the run is cancelled mid-load', async () => {
+    const reason = new Error('client left');
+    const controller = new AbortController();
+    mockInitializeAgent.mockImplementation(async ({ agent }: { agent: Agent }) => {
+      controller.abort(reason);
+      return makeHost(agent.id, ['C']);
+    });
+
+    await expect(run([makeHost('A', ['B'])], { signal: controller.signal })).rejects.toBe(reason);
+    expect(getAgent).not.toHaveBeenCalledWith({ id: 'C' });
+    expect(onAgentInitialized).not.toHaveBeenCalled();
   });
 
   it('merges the auth map of every helper level with the roots', async () => {

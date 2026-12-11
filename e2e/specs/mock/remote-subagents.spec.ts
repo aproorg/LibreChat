@@ -238,7 +238,9 @@ test.describe('remote agent calls and subagents', () => {
         stream: false,
       });
       expect(reply.status, reply.text).toBe(200);
-      expect(reply.text).toContain(`E2E helper used its tool: E2E MCP memory noted: ${fact}`);
+      expect(reply.text, 'the reply holds more than the final answer').toBe(
+        `E2E helper used its tool: E2E MCP memory noted: ${fact}`,
+      );
     });
 
     test(`${door} call leaves out a helper the caller may only use in chat`, async ({ page }) => {
