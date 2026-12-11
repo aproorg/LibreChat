@@ -33,7 +33,7 @@ const {
   createSubagentUsageSink,
   getTransactionsConfig,
   resolveAgentTokenConfig,
-  resolveSubagentGraphs,
+  resolveSubagents,
   inspectContent,
   extractAgentContent,
   extractMessageContent,
@@ -800,11 +800,7 @@ const executeResponse = async (envelope, { req, res }) => {
       let discoveredEdges = [];
       let discoveredMCPAuthMap;
       const subagentsCapabilityEnabled = enabledCapabilities.has(AgentCapabilities.subagents);
-      const primaryHasGraphSubagents =
-        subagentsCapabilityEnabled &&
-        primaryConfig.subagents?.enabled === true &&
-        (primaryConfig.subagents.graphs?.length ?? 0) > 0;
-      if (primaryConfig.edges?.length || primaryHasGraphSubagents) {
+      if (primaryConfig.edges?.length || primaryConfig.subagents?.enabled === true) {
         const discoveryParams = {
           req,
           res,
@@ -883,15 +879,14 @@ const executeResponse = async (envelope, { req, res }) => {
             userMCPAuthMap: discoveredMCPAuthMap,
           } = await discoverConnectedAgents(discoveryParams, discoveryDeps));
         }
-        if (subagentsCapabilityEnabled) {
-          discoveredMCPAuthMap = await resolveSubagentGraphs(
-            {
-              ...discoveryParams,
-              rootConfigs: [primaryConfig, ...handoffAgentConfigs.values()],
-            },
-            discoveryDeps,
-          );
-        }
+        discoveredMCPAuthMap = await resolveSubagents(
+          {
+            ...discoveryParams,
+            rootConfigs: [primaryConfig, ...handoffAgentConfigs.values()],
+            subagentsAvailable: subagentsCapabilityEnabled,
+          },
+          discoveryDeps,
+        );
       }
 
       primaryConfig.edges = discoveredEdges;
