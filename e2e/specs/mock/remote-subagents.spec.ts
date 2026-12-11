@@ -3,9 +3,14 @@ import type { Page } from '@playwright/test';
 import type { AgentDetail } from './agents.helpers';
 import { cleanupAgent, uniqueAgentName } from './agents.helpers';
 import { MOCK_ENDPOINTS, getAccessToken, requestJson } from './helpers';
+import { withMongo } from './db';
 
 const CALL_TIMEOUT_MS = 30_000;
 const STORAGE_STATE = 'e2e/storageState.json';
+
+const MCP_SERVER_TOOL_ID = 'sys__server__sys_mcp_e2e-memory';
+const MCP_TOOL_ID = 'remember_fact_mcp_e2e-memory';
+const VIEW = 1;
 
 type Door = 'chat' | 'responses';
 type RemoteReply = { status: number; text: string };
@@ -20,6 +25,7 @@ async function createAgent(
   token: string,
   name: string,
   subagents?: AgentDetail['subagents'],
+  tools?: string[],
 ): Promise<AgentDetail> {
   return requestJson<AgentDetail>(page, {
     path: '/api/agents',
@@ -32,6 +38,7 @@ async function createAgent(
       provider: MOCK_ENDPOINTS[0].label,
       model: MOCK_ENDPOINTS[0].model,
       subagents,
+      tools,
     },
   });
 }
@@ -109,6 +116,23 @@ function occurrences(text: string, needle: string): number {
   return text.split(needle).length - 1;
 }
 
+/** Leaves the caller able to use the agent in chat but not through the remote API. */
+async function limitToChatAccess(agentId: string): Promise<void> {
+  await withMongo(async (db) => {
+    const agent = await db.collection('agents').findOne({ id: agentId });
+    if (!agent) {
+      throw new Error(`Agent ${agentId} was not stored`);
+    }
+    const entries = db.collection('aclentries');
+    await entries.deleteMany({ resourceId: agent._id, resourceType: 'remoteAgent' });
+    const { matchedCount } = await entries.updateMany(
+      { resourceId: agent._id, resourceType: 'agent' },
+      { $set: { permBits: VIEW } },
+    );
+    expect(matchedCount, 'the creator has no access entry to limit').toBeGreaterThan(0);
+  });
+}
+
 const DOORS: Door[] = ['chat', 'responses'];
 
 test.describe('remote agent calls and subagents', () => {
@@ -116,6 +140,10 @@ test.describe('remote agent calls and subagents', () => {
   let childId: string;
   let parentId: string;
   let loneId: string;
+  let toolChildId: string;
+  let toolParentId: string;
+  let chatOnlyId: string;
+  let mixedParentId: string;
   const label = `remote-${Date.now()}`;
 
   test.beforeAll(async ({ browser, baseURL }) => {
@@ -133,6 +161,22 @@ test.describe('remote agent calls and subagents', () => {
     });
     parentId = parent.id;
     loneId = (await createAgent(page, token, uniqueAgentName('E2E Remote Lone'))).id;
+
+    const listing = (...agentIds: string[]): AgentDetail['subagents'] => ({
+      enabled: true,
+      allowSelf: false,
+      agent_ids: agentIds,
+    });
+    const create = async (name: string, ...rest: [AgentDetail['subagents']?, string[]?]) =>
+      (await createAgent(page, token, uniqueAgentName(name), ...rest)).id;
+    toolChildId = await create('E2E Remote Tool Child', undefined, [
+      MCP_SERVER_TOOL_ID,
+      MCP_TOOL_ID,
+    ]);
+    toolParentId = await create('E2E Remote Tool Parent', listing(toolChildId));
+    chatOnlyId = await create('E2E Remote Chat Only');
+    mixedParentId = await create('E2E Remote Mixed Parent', listing(toolChildId, chatOnlyId));
+    await limitToChatAccess(chatOnlyId);
     await context.close();
   });
 
@@ -140,9 +184,12 @@ test.describe('remote agent calls and subagents', () => {
     const context = await browser.newContext({ baseURL, storageState: STORAGE_STATE });
     const page = await context.newPage();
     await page.goto('/c/new');
-    for (const id of [parentId, childId, loneId]) {
+    for (const id of [parentId, childId, loneId, toolParentId, toolChildId, mixedParentId]) {
       await cleanupAgent(page, id);
     }
+    await withMongo(async (db) => {
+      await db.collection('agents').deleteMany({ id: chatOnlyId });
+    });
     await context.close();
   });
 
@@ -179,5 +226,39 @@ test.describe('remote agent calls and subagents', () => {
         expect(occurrences(reply.text, expected), 'listed helper did not run').toBe(1);
       });
     }
+
+    test(`${door} call runs a helper with a tool only the helper has`, async ({ page }) => {
+      test.setTimeout(60_000);
+      const fact = `${label}-${door}-tool`;
+      const reply = await callAgent(page, {
+        key,
+        door,
+        agentId: toolParentId,
+        prompt: `E2E_SUBAGENT_TOOL:${toolChildId}:${fact}`,
+        stream: false,
+      });
+      expect(reply.status, reply.text).toBe(200);
+      expect(reply.text).toContain(`E2E helper used its tool: E2E MCP memory noted: ${fact}`);
+    });
+
+    test(`${door} call leaves out a helper the caller may only use in chat`, async ({ page }) => {
+      test.setTimeout(90_000);
+      const ask = (helperId: string, name: string) =>
+        callAgent(page, {
+          key,
+          door,
+          agentId: mixedParentId,
+          prompt: `E2E_SUBAGENT_TOOL:${helperId}:${label}-${door}-${name}`,
+          stream: false,
+        });
+      const allowed = await ask(toolChildId, 'allowed');
+      expect(allowed.status, allowed.text).toBe(200);
+      expect(allowed.text).toContain('E2E helper used its tool');
+
+      const denied = await ask(chatOnlyId, 'denied');
+      expect(denied.status, denied.text).toBe(200);
+      expect(denied.text).toContain('did not match expected schema');
+      expect(denied.text).not.toContain('E2E helper used its tool');
+    });
   }
 });
