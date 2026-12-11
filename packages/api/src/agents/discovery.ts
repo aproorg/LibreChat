@@ -185,6 +185,7 @@ export interface DiscoverConnectedAgentsResult {
 }
 
 export type GraphSubagentHostConfig = InitializedAgent & {
+  subagentAgentConfigs?: GraphSubagentHostConfig[];
   subagentGraphConfigs?: Array<{
     definition: AgentSubagentGraph;
     memberConfigs: InitializedAgent[];
@@ -194,6 +195,13 @@ export type GraphSubagentHostConfig = InitializedAgent & {
 export interface ResolveSubagentGraphsParams extends DiscoverConnectedAgentsParams {
   /** Top-level primary/handoff configs whose saved graph spawn targets should be resolved. */
   rootConfigs: GraphSubagentHostConfig[];
+  /** Helper ids already attempted by the caller; they seed the unique-agent budget and are never retried. */
+  loadedSubagentIds?: ReadonlySet<string>;
+}
+
+export interface ResolveSubagentsParams extends ResolveSubagentGraphsParams {
+  /** Admin capability; false strips every helper setting from rootConfigs. */
+  subagentsAvailable: boolean;
 }
 
 async function initializeReferencedAgent(
@@ -294,8 +302,10 @@ export async function resolveSubagentGraphs(
   deps: DiscoverConnectedAgentsDeps,
 ): Promise<Record<string, Record<string, string>> | undefined> {
   const configById = new Map(params.rootConfigs.map((config) => [config.id, config]));
-  const attemptedGraphMemberIds = new Set<string>();
-  const failedMemberIds = new Set<string>();
+  const attemptedGraphMemberIds = new Set<string>(params.loadedSubagentIds);
+  const failedMemberIds = new Set<string>(
+    [...attemptedGraphMemberIds].filter((memberId) => !configById.has(memberId)),
+  );
   const loadGraphMember = createConcurrencyLimiter(SUBAGENT_GRAPH_LOAD_CONCURRENCY);
   let userMCPAuthMap: Record<string, Record<string, string>> | undefined;
   for (const config of params.rootConfigs) {
@@ -402,6 +412,111 @@ export async function resolveSubagentGraphs(
     rootConfig.subagentGraphConfigs = resolvedGraphs;
   }
   return userMCPAuthMap;
+}
+
+const mergeAuthMaps = (
+  configs: InitializedAgent[],
+): Record<string, Record<string, string>> | undefined => {
+  let merged: Record<string, Record<string, string>> | undefined;
+  for (const config of configs) {
+    if (config.userMCPAuthMap) {
+      merged = { ...merged, ...config.userMCPAuthMap };
+    }
+  }
+  return merged;
+};
+
+/**
+ * Loads every helper listed in `subagents.agent_ids` (breadth-first, nested included), then
+ * resolves saved teams on top. Helpers the caller cannot use are skipped; more than
+ * `MAX_SUBAGENT_GRAPH_NODES` unique helpers throws.
+ */
+export async function resolveSubagents(
+  params: ResolveSubagentsParams,
+  deps: DiscoverConnectedAgentsDeps,
+): Promise<Record<string, Record<string, string>> | undefined> {
+  const { subagentsAvailable, ...graphParams } = params;
+  const roots = params.rootConfigs;
+  if (!subagentsAvailable) {
+    for (const root of roots) {
+      root.subagents = undefined;
+      root.subagentAgentConfigs = undefined;
+      root.subagentGraphConfigs = undefined;
+    }
+    return mergeAuthMaps(roots);
+  }
+
+  const configById = new Map<string, GraphSubagentHostConfig>(roots.map((root) => [root.id, root]));
+  const attemptedIds = new Set<string>();
+  const loadedHelpers: GraphSubagentHostConfig[] = [];
+  const loadHelper = createConcurrencyLimiter(SUBAGENT_GRAPH_LOAD_CONCURRENCY);
+  const helperIdsOf = (config: GraphSubagentHostConfig): string[] =>
+    config.subagents?.enabled === true
+      ? [...new Set(config.subagents.agent_ids ?? [])].filter(
+          (id) => typeof id === 'string' && id !== '' && id !== config.id,
+        )
+      : [];
+
+  let level = roots;
+  while (level.length > 0) {
+    const idsByConfig = new Map(level.map((config) => [config, helperIdsOf(config)]));
+    const newIds = [
+      ...new Set([...idsByConfig.values()].flat().filter((id) => !configById.has(id))),
+    ].filter((id) => !attemptedIds.has(id));
+    if (attemptedIds.size + newIds.length > MAX_SUBAGENT_GRAPH_NODES) {
+      logger.warn('[resolveSubagents] Subagent graph node limit exceeded', {
+        primaryAgentId: params.primaryConfig.id,
+        loadedSubagentCount: attemptedIds.size,
+        stagedSubagentCount: newIds.length,
+        maxSubagentGraphNodes: MAX_SUBAGENT_GRAPH_NODES,
+      });
+      throw new Error(
+        `Subagent graph exceeds the maximum of ${MAX_SUBAGENT_GRAPH_NODES} unique agents.`,
+      );
+    }
+    for (const id of newIds) {
+      attemptedIds.add(id);
+    }
+
+    const loaded = await Promise.all(
+      newIds.map((id) =>
+        loadHelper(async () => {
+          try {
+            return await initializeReferencedAgent(id, params, {
+              ...deps,
+              onAgentInitialized: undefined,
+            });
+          } catch (error) {
+            if (isFatalAgentInitializationError(error, { signal: params.signal })) {
+              throw error;
+            }
+            logger.error(`[resolveSubagents] Error processing subagent ${id}:`, error);
+            deps.onAgentSkipped?.(id);
+            return null;
+          }
+        }),
+      ),
+    );
+    level = [];
+    loaded.forEach((resolved, index) => {
+      if (!resolved) {
+        return;
+      }
+      const id = newIds[index];
+      configById.set(id, resolved.config);
+      loadedHelpers.push(resolved.config);
+      level.push(resolved.config);
+      deps.onAgentInitialized?.(id, resolved.agent, resolved.config);
+    });
+    for (const [config, helperIds] of idsByConfig) {
+      config.subagentAgentConfigs = helperIds.flatMap((id) => configById.get(id) ?? []);
+    }
+  }
+
+  return resolveSubagentGraphs(
+    { ...graphParams, rootConfigs: [...roots, ...loadedHelpers], loadedSubagentIds: attemptedIds },
+    deps,
+  );
 }
 
 /**
