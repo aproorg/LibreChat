@@ -1,3 +1,4 @@
+import { logger } from '@librechat/data-schemas';
 import { ErrorTypes, EModelEndpoint, MAX_SUBAGENT_GRAPH_NODES } from 'librechat-data-provider';
 import type { Agent, GraphEdge } from 'librechat-data-provider';
 import type { Response } from 'express';
@@ -26,7 +27,7 @@ jest.mock('./validation', () => ({
 
 import { AgentAccessRefusedError } from './access';
 import { createAccess } from '~/access';
-import { discoverConnectedAgents, resolveSubagentGraphs } from './discovery';
+import { discoverConnectedAgents, resolveSubagentGraphs, resolveSubagents } from './discovery';
 
 const makeReq = (userId = 'u1', role = 'USER'): ServerRequest =>
   ({
@@ -1716,5 +1717,343 @@ describe('resolveSubagentGraphs', () => {
 
     expect(getAgent).toHaveBeenCalledTimes(firstMemberIds.length);
     expect(primaryConfig.subagentGraphConfigs).toEqual([]);
+  });
+});
+
+describe('resolveSubagents', () => {
+  const makeHost = (
+    id: string,
+    agentIds: string[] = [],
+    extra: Partial<GraphSubagentHostConfig> = {},
+  ): GraphSubagentHostConfig =>
+    ({
+      ...makeConfig(id),
+      subagents: { enabled: true, agent_ids: agentIds },
+      ...extra,
+    }) as GraphSubagentHostConfig;
+
+  const makeTeam = (agentIds: string[]) => ({
+    type: 'team',
+    name: 'Team',
+    description: 'A team',
+    agent_ids: agentIds,
+    edges: [],
+    entry_agent_id: agentIds[0],
+    result_agent_id: agentIds[agentIds.length - 1],
+  });
+
+  const getAgent = jest.fn();
+  const checkPermission = jest.fn();
+  const onAgentInitialized = jest.fn();
+  const onAgentSkipped = jest.fn();
+
+  const run = (
+    rootConfigs: GraphSubagentHostConfig[],
+    options: { subagentsAvailable?: boolean; signal?: AbortSignal; resourceType?: string } = {},
+  ) =>
+    resolveSubagents(
+      {
+        req: makeReq(),
+        res: makeRes(),
+        signal: options.signal,
+        primaryConfig: rootConfigs[0],
+        rootConfigs,
+        allowedProviders: new Set(),
+        modelsConfig: { openai: ['gpt-4o'] },
+        loadTools: jest.fn(),
+        resourceType: options.resourceType,
+        subagentsAvailable: options.subagentsAvailable ?? true,
+      },
+      {
+        getAgent,
+        checkPermission,
+        logViolation: jest.fn(),
+        db: {} as never,
+        onAgentInitialized,
+        onAgentSkipped,
+      },
+    );
+
+  const ids = (configs?: InitializedAgent[]) => configs?.map((config) => config.id);
+  const numbered = (prefix: string, count: number) =>
+    Array.from({ length: count }, (_, index) => `${prefix}${index}`);
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    getAgent.mockImplementation(async ({ id }: { id: string }) => makeAgent(id));
+    checkPermission.mockResolvedValue(true);
+    mockValidateAgentModel.mockResolvedValue({ isValid: true });
+    mockInitializeAgent.mockImplementation(async ({ agent }: { agent: Agent }) =>
+      makeConfig(agent.id),
+    );
+  });
+
+  it('sets the listed helpers on the config in agent_ids order', async () => {
+    const root = makeHost('A', ['C', 'B']);
+
+    await run([root]);
+
+    expect(ids(root.subagentAgentConfigs)).toEqual(['C', 'B']);
+  });
+
+  it('leaves out denied, missing and throwing helpers and keeps the healthy sibling', async () => {
+    const root = makeHost('A', ['denied', 'missing', 'broken', 'healthy']);
+    getAgent.mockImplementation(async ({ id }: { id: string }) =>
+      id === 'missing' ? null : makeAgent(id),
+    );
+    checkPermission.mockImplementation(
+      async ({ resourceId }: { resourceId: unknown }) => resourceId !== 'mongo-denied',
+    );
+    mockInitializeAgent.mockImplementation(async ({ agent }: { agent: Agent }) => {
+      if (agent.id === 'broken') {
+        throw new Error('setup failed');
+      }
+      return makeConfig(agent.id);
+    });
+
+    await run([root]);
+
+    expect(ids(root.subagentAgentConfigs)).toEqual(['healthy']);
+    expect(onAgentSkipped.mock.calls.map(([id]) => id).sort()).toEqual([
+      'broken',
+      'denied',
+      'missing',
+    ]);
+    const logged = [
+      ...(logger.warn as jest.Mock).mock.calls,
+      ...(logger.error as jest.Mock).mock.calls,
+    ]
+      .map(([message]) => String(message))
+      .join('\n');
+    expect(logged).toContain('lacks VIEW access to agent denied');
+    expect(logged).toContain('Agent missing not found');
+    expect(logged).toContain('Error processing subagent broken');
+    expect(logger.error).toHaveBeenCalledWith(
+      expect.stringContaining('broken'),
+      expect.objectContaining({ message: 'setup failed' }),
+    );
+    expect(onAgentInitialized).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks helper access against the caller resource type', async () => {
+    const root = makeHost('A', ['B']);
+    checkPermission.mockImplementation(
+      async ({ resourceType }: { resourceType: string }) => resourceType !== 'remote_agent',
+    );
+
+    await run([root], { resourceType: 'remote_agent' });
+
+    expect(root.subagentAgentConfigs).toEqual([]);
+    expect(checkPermission).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 'u1', resourceType: 'remote_agent' }),
+    );
+    expect(mockInitializeAgent).not.toHaveBeenCalled();
+  });
+
+  it('reports each helper with its own agent and config exactly once', async () => {
+    const root = makeHost('A', ['B'], {
+      subagents: { enabled: true, agent_ids: ['B'], graphs: [makeTeam(['A', 'B', 'D'])] },
+    });
+    mockInitializeAgent.mockImplementation(async ({ agent }: { agent: Agent }) => ({
+      ...makeConfig(agent.id),
+      tools: [`${agent.id}_tool`],
+    }));
+
+    await run([root]);
+
+    const reported = onAgentInitialized.mock.calls.map(([id]) => id).sort();
+    expect(reported).toEqual(['B', 'D']);
+    const [, agent, config] = onAgentInitialized.mock.calls.find(([id]) => id === 'B') ?? [];
+    expect(agent).toMatchObject({ id: 'B' });
+    expect(config).toMatchObject({ id: 'B', tools: ['B_tool'] });
+    expect(getAgent).toHaveBeenCalledTimes(2);
+  });
+
+  it('resolves a nested chain and reuses the loaded config when a helper lists its ancestor', async () => {
+    const root = makeHost('A', ['B']);
+    const lists: Record<string, string[]> = { B: ['C', 'A'], C: ['B'] };
+    mockInitializeAgent.mockImplementation(async ({ agent }: { agent: Agent }) =>
+      makeHost(agent.id, lists[agent.id]),
+    );
+
+    await run([root]);
+
+    const [b] = root.subagentAgentConfigs ?? [];
+    expect(ids(b.subagentAgentConfigs)).toEqual(['C', 'A']);
+    expect(b.subagentAgentConfigs?.[1]).toBe(root);
+    expect(b.subagentAgentConfigs?.[0].subagentAgentConfigs?.[0]).toBe(b);
+    expect(getAgent.mock.calls.map(([filter]) => filter.id).sort()).toEqual(['B', 'C']);
+    expect(onAgentInitialized).toHaveBeenCalledTimes(2);
+  });
+
+  it('loads a helper listed by two agents once', async () => {
+    const root = makeHost('A', ['B', 'C']);
+    const lists: Record<string, string[]> = { B: ['D'], C: ['D'] };
+    mockInitializeAgent.mockImplementation(async ({ agent }: { agent: Agent }) =>
+      makeHost(agent.id, lists[agent.id]),
+    );
+
+    await run([root]);
+
+    expect(getAgent.mock.calls.filter(([filter]) => filter.id === 'D')).toHaveLength(1);
+    expect(onAgentInitialized.mock.calls.filter(([id]) => id === 'D')).toHaveLength(1);
+    const [b, c] = root.subagentAgentConfigs ?? [];
+    expect(b.subagentAgentConfigs?.[0]).toBe(c.subagentAgentConfigs?.[0]);
+  });
+
+  it('tries a failed helper once per call, even when a team also names it', async () => {
+    const root = makeHost('A', ['X', 'B'], {
+      subagents: { enabled: true, agent_ids: ['X', 'B'], graphs: [makeTeam(['A', 'X'])] },
+    });
+    const lists: Record<string, string[]> = { B: ['X'] };
+    getAgent.mockImplementation(async ({ id }: { id: string }) =>
+      id === 'X' ? null : makeAgent(id),
+    );
+    mockInitializeAgent.mockImplementation(async ({ agent }: { agent: Agent }) =>
+      makeHost(agent.id, lists[agent.id]),
+    );
+
+    await run([root]);
+
+    expect(getAgent.mock.calls.filter(([filter]) => filter.id === 'X')).toHaveLength(1);
+    expect(root.subagentGraphConfigs).toEqual([]);
+  });
+
+  it('loads at most 4 helpers at once', async () => {
+    const root = makeHost('A', numbered('h', 9));
+    let active = 0;
+    let peak = 0;
+    mockInitializeAgent.mockImplementation(async ({ agent }: { agent: Agent }) => {
+      active++;
+      peak = Math.max(peak, active);
+      await new Promise((resolve) => setImmediate(resolve));
+      active--;
+      return makeConfig(agent.id);
+    });
+
+    await run([root]);
+
+    expect(peak).toBe(4);
+    expect(root.subagentAgentConfigs).toHaveLength(9);
+  });
+
+  it('accepts 50 unique helpers and throws for 51 before loading any', async () => {
+    await expect(run([makeHost('A', numbered('h', 50))])).resolves.toBeUndefined();
+    expect(getAgent).toHaveBeenCalledTimes(50);
+
+    getAgent.mockClear();
+    await expect(run([makeHost('A', numbered('h', 51))])).rejects.toThrow(
+      `Subagent graph exceeds the maximum of ${MAX_SUBAGENT_GRAPH_NODES} unique agents.`,
+    );
+    expect(getAgent).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('node limit'),
+      expect.objectContaining({ stagedSubagentCount: 51, maxSubagentGraphNodes: 50 }),
+    );
+  });
+
+  it('counts helpers across nesting levels toward the 50 limit', async () => {
+    const lists = (extra: number): Record<string, string[]> => ({
+      B: numbered('g', extra),
+    });
+    const load = (extra: number) => {
+      mockInitializeAgent.mockImplementation(async ({ agent }: { agent: Agent }) =>
+        makeHost(agent.id, lists(extra)[agent.id]),
+      );
+      return run([makeHost('A', ['B', ...numbered('h', 24)])]);
+    };
+
+    await expect(load(25)).resolves.toBeUndefined();
+    await expect(load(26)).rejects.toThrow('unique agents');
+  });
+
+  it('drops a team that would add a new member past 50 helpers', async () => {
+    const root = makeHost('A', numbered('h', 50), {
+      subagents: {
+        enabled: true,
+        agent_ids: numbered('h', 50),
+        graphs: [makeTeam(['A', 'extra'])],
+      },
+    });
+
+    await run([root]);
+
+    expect(root.subagentAgentConfigs).toHaveLength(50);
+    expect(root.subagentGraphConfigs).toEqual([]);
+    expect(getAgent.mock.calls.some(([filter]) => filter.id === 'extra')).toBe(false);
+    expect(logger.warn).toHaveBeenCalledWith(
+      expect.stringContaining('node limit'),
+      expect.anything(),
+    );
+  });
+
+  it('strips every root and reads nothing when helpers are unavailable', async () => {
+    const withAll = (id: string, token: string) =>
+      makeHost(id, ['B'], {
+        subagentAgentConfigs: [makeHost('B')],
+        subagentGraphConfigs: [],
+        userMCPAuthMap: { [id]: { token } },
+      });
+    const roots = [withAll('A', 'a'), withAll('H', 'h')];
+
+    const authMap = await run(roots, { subagentsAvailable: false });
+
+    for (const root of roots) {
+      expect(root.subagents).toBeUndefined();
+      expect(root.subagentAgentConfigs).toBeUndefined();
+      expect(root.subagentGraphConfigs).toBeUndefined();
+    }
+    expect(authMap).toEqual({ A: { token: 'a' }, H: { token: 'h' } });
+    expect(getAgent).not.toHaveBeenCalled();
+  });
+
+  it('reads no agents when nothing is listed, disabled or only itself', async () => {
+    const own = makeHost('A', ['A']);
+    const disabled = makeHost('H', ['B'], { subagents: { enabled: false, agent_ids: ['B'] } });
+    const plain = makeConfig('P') as GraphSubagentHostConfig;
+
+    await run([own, disabled, plain]);
+
+    expect(getAgent).not.toHaveBeenCalled();
+    expect(own.subagentAgentConfigs).toEqual([]);
+    expect(disabled.subagentAgentConfigs).toEqual([]);
+  });
+
+  it('rejects with the signal reason when the run is cancelled', async () => {
+    const reason = new Error('client left');
+    const controller = new AbortController();
+    controller.abort(reason);
+
+    await expect(run([makeHost('A', ['B'])], { signal: controller.signal })).rejects.toBe(reason);
+  });
+
+  it('stops between nesting levels when the run is cancelled mid-load', async () => {
+    const reason = new Error('client left');
+    const controller = new AbortController();
+    mockInitializeAgent.mockImplementation(async ({ agent }: { agent: Agent }) => {
+      controller.abort(reason);
+      return makeHost(agent.id, ['C']);
+    });
+
+    await expect(run([makeHost('A', ['B'])], { signal: controller.signal })).rejects.toBe(reason);
+    expect(getAgent).not.toHaveBeenCalledWith({ id: 'C' });
+    expect(onAgentInitialized).not.toHaveBeenCalled();
+  });
+
+  it('merges the auth map of every helper level with the roots', async () => {
+    const root = makeHost('A', ['B'], { userMCPAuthMap: { root: { token: 'r' } } });
+    mockInitializeAgent.mockImplementation(async ({ agent }: { agent: Agent }) =>
+      agent.id === 'B'
+        ? makeHost('B', ['C'], { userMCPAuthMap: { b: { token: 'b' } } })
+        : { ...makeConfig(agent.id), userMCPAuthMap: { c: { token: 'c' } } },
+    );
+
+    const authMap = await run([root]);
+
+    expect(authMap).toEqual({
+      root: { token: 'r' },
+      b: { token: 'b' },
+      c: { token: 'c' },
+    });
   });
 });

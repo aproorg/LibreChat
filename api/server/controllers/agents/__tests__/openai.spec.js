@@ -335,7 +335,7 @@ jest.mock('@librechat/api', () => ({
     skippedAgentIds: new Set(),
     userMCPAuthMap: undefined,
   }),
-  resolveSubagentGraphs: jest.fn().mockResolvedValue(undefined),
+  resolveSubagents: jest.fn().mockResolvedValue(undefined),
   executeAgentRun: async ({
     envelope,
     runId,
@@ -834,7 +834,7 @@ describe('OpenAIChatCompletionController', () => {
   it('resolves saved graph subagents for remote chat-completion runs', async () => {
     const {
       initializeAgent,
-      resolveSubagentGraphs,
+      resolveSubagents,
       createSubagentUsageSink,
     } = require('@librechat/api');
     const primaryConfig = {
@@ -856,7 +856,7 @@ describe('OpenAIChatCompletionController', () => {
       endpointTokenConfig: memberTokenConfig,
       agentContextAttachments: [{ file_id: 'member-file' }],
     };
-    resolveSubagentGraphs.mockImplementationOnce(async ({ rootConfigs }, deps) => {
+    resolveSubagents.mockImplementationOnce(async ({ rootConfigs }, deps) => {
       rootConfigs[0].subagentGraphConfigs = [
         { definition: { type: 'team' }, memberConfigs: [memberConfig] },
       ];
@@ -866,7 +866,7 @@ describe('OpenAIChatCompletionController', () => {
 
     await OpenAIChatCompletionController(req, res);
 
-    expect(resolveSubagentGraphs).toHaveBeenCalledWith(
+    expect(resolveSubagents).toHaveBeenCalledWith(
       expect.objectContaining({
         primaryConfig,
         rootConfigs: [primaryConfig],
@@ -906,6 +906,112 @@ describe('OpenAIChatCompletionController', () => {
       }),
     );
     expect(createSubagentUsageSink).toHaveBeenCalledWith(expect.any(Array));
+  });
+
+  describe('plain helper subagents', () => {
+    const helperPrimary = (overrides = {}) => ({
+      id: 'agent-123',
+      model: 'gpt-4',
+      endpointTokenConfig: { 'gpt-4': { prompt: 1 } },
+      model_parameters: {},
+      toolRegistry: { parent_tool: {} },
+      edges: [],
+      subagents: { enabled: true, agent_ids: ['helper'] },
+      ...overrides,
+    });
+
+    it('resolves helpers for an agent with no edges and no saved teams', async () => {
+      const { initializeAgent, resolveSubagents } = require('@librechat/api');
+      const primaryConfig = helperPrimary();
+      initializeAgent.mockResolvedValueOnce(primaryConfig);
+      req.config.endpoints.agents.capabilities = ['subagents'];
+
+      await OpenAIChatCompletionController(req, res);
+
+      expect(resolveSubagents).toHaveBeenCalledTimes(1);
+      expect(resolveSubagents).toHaveBeenCalledWith(
+        expect.objectContaining({
+          rootConfigs: [primaryConfig],
+          resourceType: ResourceType.REMOTE_AGENT,
+          subagentsAvailable: true,
+        }),
+        expect.objectContaining({ onAgentInitialized: expect.any(Function) }),
+      );
+    });
+
+    it('gives a plain helper its own context, memory, pricing and tool lookup', async () => {
+      const {
+        initializeAgent,
+        resolveSubagents,
+        createToolExecuteHandler,
+      } = require('@librechat/api');
+      const { loadToolsForExecution } = require('~/server/services/ToolService');
+      const primaryConfig = helperPrimary();
+      initializeAgent.mockResolvedValueOnce(primaryConfig);
+      const helperTokenConfig = { 'helper-model': { prompt: 9 } };
+      const helperRegistry = { helper_tool: {} };
+      const helperAgent = { id: 'helper', tools: ['helper_tool'] };
+      const helperConfig = {
+        id: 'helper',
+        endpointTokenConfig: helperTokenConfig,
+        toolRegistry: helperRegistry,
+        agentContextAttachments: [{ file_id: 'helper-file' }],
+      };
+      resolveSubagents.mockImplementationOnce(async ({ rootConfigs }, deps) => {
+        rootConfigs[0].subagentAgentConfigs = [helperConfig];
+        deps.onAgentInitialized('helper', helperAgent, helperConfig);
+      });
+      req.config.endpoints.agents.capabilities = ['subagents'];
+
+      await OpenAIChatCompletionController(req, res);
+
+      expect(mockBuildAgentContextAttachmentsByAgentId).toHaveBeenCalledWith([
+        primaryConfig,
+        helperConfig,
+      ]);
+      expect(mockBuildAgentScopedContext).toHaveBeenCalledWith(
+        expect.objectContaining({ agentIds: ['agent-123', 'helper'] }),
+      );
+      expect(mockBuildInlineMemoryContext).toHaveBeenCalledWith(
+        expect.objectContaining({ agent: helperConfig, memoryAvailable: true }),
+      );
+      expect(mockApplyContextToAgent).toHaveBeenCalledWith(
+        expect.objectContaining({ agent: helperConfig, agentId: 'helper' }),
+      );
+      const usageParams = mockRecordCollectedUsage.mock.calls[0][1];
+      expect(usageParams.resolveEndpointTokenConfig({ agentId: 'helper' })).toBe(helperTokenConfig);
+
+      const toolExecuteOptions = createToolExecuteHandler.mock.calls.at(-1)[0];
+      await toolExecuteOptions.loadTools(['helper_tool'], 'helper');
+      const loadParams = loadToolsForExecution.mock.calls.at(-1)[0];
+      expect(loadParams.agent).toBe(helperAgent);
+      expect(loadParams.agent).not.toBe(primaryConfig);
+      expect(loadParams.toolRegistry).toBe(helperRegistry);
+      expect(loadParams.toolRegistry).not.toBe(primaryConfig.toolRegistry);
+    });
+
+    it('reports helpers unavailable when the capability is absent', async () => {
+      const { initializeAgent, resolveSubagents } = require('@librechat/api');
+      initializeAgent.mockResolvedValueOnce(helperPrimary());
+      req.config.endpoints.agents.capabilities = [];
+
+      await OpenAIChatCompletionController(req, res);
+
+      expect(resolveSubagents).toHaveBeenCalledWith(
+        expect.objectContaining({ subagentsAvailable: false }),
+        expect.anything(),
+      );
+    });
+
+    it('does not call the resolver for an agent with no helpers and no edges', async () => {
+      const { initializeAgent, resolveSubagents } = require('@librechat/api');
+      initializeAgent.mockResolvedValueOnce(helperPrimary({ subagents: undefined }));
+      req.config.endpoints.agents.capabilities = ['subagents'];
+
+      await OpenAIChatCompletionController(req, res);
+
+      expect(resolveSubagents).not.toHaveBeenCalled();
+    });
   });
 
   it('uses collected usage for the non-streaming response', async () => {

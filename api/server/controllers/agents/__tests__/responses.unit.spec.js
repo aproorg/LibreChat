@@ -309,7 +309,7 @@ jest.mock('@librechat/api', () => ({
       userMCPAuthMap: undefined,
     };
   }),
-  resolveSubagentGraphs: jest.fn().mockResolvedValue(undefined),
+  resolveSubagents: jest.fn().mockResolvedValue(undefined),
   getBalanceConfig: mockGetBalanceConfig,
   getTransactionsConfig: mockGetTransactionsConfig,
   recordCollectedUsage: mockRecordCollectedUsage,
@@ -857,7 +857,7 @@ describe('createResponse controller', () => {
   });
 
   it('resolves saved graph subagents for remote Responses API runs', async () => {
-    const { initializeAgent, resolveSubagentGraphs } = require('@librechat/api');
+    const { initializeAgent, resolveSubagents } = require('@librechat/api');
     const primaryConfig = {
       id: 'agent-123',
       model: 'claude-3',
@@ -877,7 +877,7 @@ describe('createResponse controller', () => {
       endpointTokenConfig: { 'custom-model': { prompt: 7 } },
       agentContextAttachments: [{ file_id: 'member-file' }],
     };
-    resolveSubagentGraphs.mockImplementationOnce(async ({ rootConfigs }, deps) => {
+    resolveSubagents.mockImplementationOnce(async ({ rootConfigs }, deps) => {
       rootConfigs[0].subagentGraphConfigs = [
         { definition: { type: 'team' }, memberConfigs: [memberConfig] },
       ];
@@ -887,7 +887,7 @@ describe('createResponse controller', () => {
 
     await createResponse(req, res);
 
-    expect(resolveSubagentGraphs).toHaveBeenCalledWith(
+    expect(resolveSubagents).toHaveBeenCalledWith(
       expect.objectContaining({
         primaryConfig,
         rootConfigs: [primaryConfig],
@@ -926,6 +926,112 @@ describe('createResponse controller', () => {
         traceContext: { endpoint: 'agents' },
       }),
     );
+  });
+
+  describe('helper agents named by id', () => {
+    const buildPrimary = (subagents) => ({
+      id: 'agent-123',
+      model: 'claude-3',
+      endpointTokenConfig: { 'claude-3': { prompt: 1 } },
+      model_parameters: {},
+      toolRegistry: new Map([['parent_tool', {}]]),
+      userMCPAuthMap: { parent: { token: 'parent-token' } },
+      tool_resources: { code_interpreter: { file_ids: ['parent-file'] } },
+      edges: [],
+      agentContextAttachments: [],
+      ...(subagents ? { subagents } : {}),
+    });
+
+    it('resolves helpers listed by id when the agent has no edges and no teams', async () => {
+      const { initializeAgent, resolveSubagents } = require('@librechat/api');
+      const primaryConfig = buildPrimary({ enabled: true, agent_ids: ['helper'] });
+      initializeAgent.mockResolvedValueOnce(primaryConfig);
+      req.config.endpoints.agents.capabilities = ['subagents'];
+
+      await createResponse(req, res);
+
+      expect(resolveSubagents).toHaveBeenCalledTimes(1);
+      expect(resolveSubagents).toHaveBeenCalledWith(
+        expect.objectContaining({
+          rootConfigs: [primaryConfig],
+          resourceType: ResourceType.REMOTE_AGENT,
+          subagentsAvailable: true,
+        }),
+        expect.objectContaining({ getAgent: expect.any(Function) }),
+      );
+    });
+
+    it('gives a helper its own tool context, never the parent one', async () => {
+      const { initializeAgent, resolveSubagents } = require('@librechat/api');
+      const { loadToolsForExecution } = require('~/server/services/ToolService');
+      const { createToolExecuteHandler } = require('@librechat/api');
+      const primaryConfig = buildPrimary({ enabled: true, agent_ids: ['helper'] });
+      const helperAgent = { id: 'helper', name: 'Helper' };
+      const helperConfig = {
+        id: 'helper',
+        endpointTokenConfig: { 'helper-model': { prompt: 9 } },
+        agentContextAttachments: [{ file_id: 'helper-file' }],
+        toolRegistry: new Map([['helper_tool', {}]]),
+        userMCPAuthMap: { helper: { token: 'helper-token' } },
+        tool_resources: { code_interpreter: { file_ids: ['helper-only-file'] } },
+      };
+      initializeAgent.mockResolvedValueOnce(primaryConfig);
+      resolveSubagents.mockImplementationOnce(async ({ rootConfigs }, deps) => {
+        rootConfigs[0].subagentAgentConfigs = [helperConfig];
+        deps.onAgentInitialized('helper', helperAgent, helperConfig);
+      });
+      req.config.endpoints.agents.capabilities = ['subagents'];
+
+      await createResponse(req, res);
+
+      expect(mockBuildAgentContextAttachmentsByAgentId).toHaveBeenCalledWith([
+        primaryConfig,
+        helperConfig,
+      ]);
+      expect(mockApplyContextToAgent).toHaveBeenCalledWith(
+        expect.objectContaining({ agent: helperConfig, agentId: 'helper' }),
+      );
+      expect(mockBuildInlineMemoryContext).toHaveBeenCalledWith(
+        expect.objectContaining({ agent: helperConfig, memoryAvailable: true }),
+      );
+      const usageParams = mockRecordCollectedUsage.mock.calls[0][1];
+      expect(usageParams.resolveEndpointTokenConfig({ agentId: 'helper' })).toBe(
+        helperConfig.endpointTokenConfig,
+      );
+
+      const toolExecuteOptions = createToolExecuteHandler.mock.calls.at(-1)[0];
+      await toolExecuteOptions.loadTools(['helper_tool'], 'helper');
+      const loadArgs = loadToolsForExecution.mock.calls.at(-1)[0];
+      expect(loadArgs.agent).toBe(helperAgent);
+      expect(loadArgs.toolRegistry).toBe(helperConfig.toolRegistry);
+      expect(loadArgs.userMCPAuthMap).toBe(helperConfig.userMCPAuthMap);
+      expect(loadArgs.tool_resources).toBe(helperConfig.tool_resources);
+      expect(loadArgs.toolRegistry).not.toBe(primaryConfig.toolRegistry);
+      expect(loadArgs.userMCPAuthMap).not.toBe(primaryConfig.userMCPAuthMap);
+    });
+
+    it('marks helpers unavailable when the subagents capability is off', async () => {
+      const { initializeAgent, resolveSubagents } = require('@librechat/api');
+      initializeAgent.mockResolvedValueOnce(buildPrimary({ enabled: true, agent_ids: ['helper'] }));
+      req.config.endpoints.agents.capabilities = [];
+
+      await createResponse(req, res);
+
+      expect(resolveSubagents).toHaveBeenCalledWith(
+        expect.objectContaining({ subagentsAvailable: false }),
+        expect.anything(),
+      );
+    });
+
+    it('does not call the resolver for an agent with no helpers and no edges', async () => {
+      const { initializeAgent, resolveSubagents } = require('@librechat/api');
+      initializeAgent.mockResolvedValueOnce(buildPrimary());
+      req.config.endpoints.agents.capabilities = ['subagents'];
+
+      await createResponse(req, res);
+
+      expect(resolveSubagents).not.toHaveBeenCalled();
+    });
   });
 
   it.each([false, true])(

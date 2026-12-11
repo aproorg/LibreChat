@@ -50,7 +50,7 @@ const {
   contentFilterBlockResponse,
   contentFilterUninspectableResponse,
   discoverConnectedAgents,
-  resolveSubagentGraphs,
+  resolveSubagents,
   getBlockedOpaqueFileField,
   getContentTraversalFragments,
   isContentTraversalProtected,
@@ -685,11 +685,7 @@ const executeOpenAIChatCompletion = async (envelope, { req, res }) => {
       let discoveredEdges = [];
       let discoveredMCPAuthMap;
       const subagentsCapabilityEnabled = enabledCapabilities.has(AgentCapabilities.subagents);
-      const primaryHasGraphSubagents =
-        subagentsCapabilityEnabled &&
-        primaryConfig.subagents?.enabled === true &&
-        (primaryConfig.subagents.graphs?.length ?? 0) > 0;
-      if (primaryConfig.edges?.length || primaryHasGraphSubagents) {
+      if (primaryConfig.edges?.length || primaryConfig.subagents?.enabled === true) {
         const modelsConfig = await getModelsConfig(req);
         const discoveryParams = {
           req,
@@ -767,15 +763,14 @@ const executeOpenAIChatCompletion = async (envelope, { req, res }) => {
             userMCPAuthMap: discoveredMCPAuthMap,
           } = await discoverConnectedAgents(discoveryParams, discoveryDeps));
         }
-        if (subagentsCapabilityEnabled) {
-          discoveredMCPAuthMap = await resolveSubagentGraphs(
-            {
-              ...discoveryParams,
-              rootConfigs: [primaryConfig, ...handoffAgentConfigs.values()],
-            },
-            discoveryDeps,
-          );
-        }
+        discoveredMCPAuthMap = await resolveSubagents(
+          {
+            ...discoveryParams,
+            rootConfigs: [primaryConfig, ...handoffAgentConfigs.values()],
+            subagentsAvailable: subagentsCapabilityEnabled,
+          },
+          discoveryDeps,
+        );
       }
 
       primaryConfig.edges = discoveredEdges;
@@ -1069,15 +1064,7 @@ const executeOpenAIChatCompletion = async (envelope, { req, res }) => {
       // the primary and any discovered handoff sub-agents)
       const userMCPAuthMap = discoveredMCPAuthMap ?? primaryConfig.userMCPAuthMap;
 
-      const contextAgentsById = new Map(runAgents.map((runAgent) => [runAgent.id, runAgent]));
-      for (const runAgent of runAgents) {
-        for (const graph of runAgent.subagentGraphConfigs ?? []) {
-          for (const memberConfig of graph.memberConfigs) {
-            contextAgentsById.set(memberConfig.id, memberConfig);
-          }
-        }
-      }
-      const contextAgents = [...contextAgentsById.values()];
+      const contextAgents = modelBoundAgents;
       const agentScopedContext = await buildAgentScopedContext({
         agentIds: contextAgents.map(({ id }) => id),
         attachmentsByAgentId: buildAgentContextAttachmentsByAgentId(contextAgents),

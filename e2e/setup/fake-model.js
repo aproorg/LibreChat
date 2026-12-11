@@ -77,6 +77,8 @@ const DEFERRED_HITL_MARKER = 'E2E_DEFERRED_HITL:';
 const HANDOFF_MARKER = 'E2E_HANDOFF:';
 const SUBAGENT_RESULT_MARKER = 'E2E_SUBAGENT_RESULT:';
 const SUBAGENT_CHILD_MARKER = 'E2E_SUBAGENT_CHILD:';
+const SUBAGENT_TOOL_MARKER = 'E2E_SUBAGENT_TOOL:';
+const SUBAGENT_TOOL_CHILD_MARKER = 'E2E_SUBAGENT_TOOL_CHILD:';
 const SUBAGENT_ACTIVITY_MARKER = 'E2E_SUBAGENT_ACTIVITY:';
 const SUBAGENT_ACTIVITY_CHILD_MARKER = 'E2E_SUBAGENT_ACTIVITY_CHILD:';
 const RUN_FILES_MARKER = 'E2E_RUN_FILES:';
@@ -1727,6 +1729,39 @@ function subagentResultResponses(text) {
   };
 }
 
+/** The child calls an MCP tool only it owns; the parent answers with the child's reply. */
+function subagentToolResponses(text) {
+  const [childId, label] = getMarkerValue(text, SUBAGENT_TOOL_MARKER).split(':');
+  if (!childId || !label) {
+    return null;
+  }
+  const childPrompt = `${SUBAGENT_TOOL_CHILD_MARKER}${label}`;
+  const call = (id, name, args) => ({
+    response: '',
+    toolCalls: [{ id, name, args, type: 'tool_call' }],
+  });
+  return {
+    responses: [''],
+    overrideSubagentModel: true,
+    resolveInvocation: (messages) => {
+      const isChild = messages.some(
+        (message) =>
+          ['human', 'user'].includes(messageType(message)) &&
+          getContentText(message.content).includes(childPrompt),
+      );
+      const callId = `call_e2e_subagent_tool_${isChild ? 'child' : 'parent'}_${label}`;
+      const result = findLastToolMessage(messages, callId);
+      if (result) {
+        const output = getContentText(result.content);
+        return { response: isChild ? `E2E helper used its tool: ${output}` : output };
+      }
+      return isChild
+        ? call(callId, 'remember_fact_mcp_e2e-memory', { fact: label })
+        : call(callId, 'subagent', { description: childPrompt, subagent_type: childId });
+    },
+  };
+}
+
 function findRunFile(value, filename) {
   if (!value || typeof value !== 'object') {
     return null;
@@ -3072,6 +3107,11 @@ function resolveResponses({ graph, messages, text, toolNames }) {
   const subagentResult = subagentResultResponses(text);
   if (subagentResult) {
     return subagentResult;
+  }
+
+  const subagentTool = subagentToolResponses(text);
+  if (subagentTool) {
+    return subagentTool;
   }
 
   const batchApprovalLabel = getMarkerValue(text, TOOL_APPROVAL_BATCH_MARKER);

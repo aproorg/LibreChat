@@ -20,6 +20,10 @@ interface:
   schedules:
     use: true
     minIntervalMinutes: 1
+  # Remote agent API access is off by default; remote-subagents.spec.ts mints an
+  # API key and calls the agent doors with it.
+  remoteAgents:
+    use: true
 
 # Enables the memory feature so the MEMORIES.USE permission is granted and the
 # ephemeral memory badge (inline set_memory/delete_memory tools) is available.
