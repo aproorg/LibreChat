@@ -1888,9 +1888,9 @@ describe('Conversation Operations', () => {
       );
     });
 
-    it('should handle maximum retention period (8760 hours)', async () => {
+    it('should handle maximum retention period (87600 hours)', async () => {
       // Mock app config with more than maximum retention
-      mockCtx.interfaceConfig = { temporaryChatRetention: 10000 }; // Should be clamped to 8760 hours
+      mockCtx.interfaceConfig = { temporaryChatRetention: 100000 }; // Should be clamped to 87600 hours
       mockCtx.isTemporary = true;
 
       const beforeSave = new Date();
@@ -1898,8 +1898,8 @@ describe('Conversation Operations', () => {
 
       expect(result?.expiredAt).toBeDefined();
 
-      // Verify expiredAt is approximately 8760 hours (1 year) in the future
-      const expectedExpirationTime = new Date(beforeSave.getTime() + 8760 * 60 * 60 * 1000);
+      // Verify expiredAt is approximately 87600 hours (10 years) in the future
+      const expectedExpirationTime = new Date(beforeSave.getTime() + 87600 * 60 * 60 * 1000);
       const actualExpirationTime = new Date(result?.expiredAt ?? 0);
 
       expect(actualExpirationTime.getTime()).toBeGreaterThanOrEqual(

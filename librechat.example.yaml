@@ -321,9 +321,9 @@ interface:
   #     de: |
   #       LibreChat hat diesen MCP-Server nicht überprüft. Angreifer könnten versuchen, Ihre Daten zu stehlen oder das Modell zu unbeabsichtigten Aktionen zu verleiten, einschließlich der Zerstörung von Daten. <a href="https://google.de" target="_blank"><strong>Mehr erfahren.</strong></a>
 
-  # Temporary chat retention period in hours (default: 720, min: 1, max: 8760)
+  # Temporary chat retention period in hours (default: 720, min: 1, max: 87600)
   # temporaryChatRetention: 1
-  # Regular chat retention in hours under retentionMode: "all" (min: 1, max: 8760).
+  # Regular chat retention in hours under retentionMode: "all" (min: 1, max: 87600).
   # Defaults to the temporary chat retention policy when omitted.
   # generalChatRetention: 2160 # 90 days, independently of temporary chats
   # Existing stored deadlines are not migrated when these settings change.

@@ -13,9 +13,9 @@ export const DEFAULT_RETENTION_HOURS: number = 24 * 30; // 30 days
 export const MIN_RETENTION_HOURS = 1;
 
 /**
- * Maximum allowed retention period in hours (1 year = 8760 hours)
+ * Maximum allowed retention period in hours (10 years = 87600 hours)
  */
-export const MAX_RETENTION_HOURS = 8760;
+export const MAX_RETENTION_HOURS = 87600;
 
 /**
  * Gets the temporary chat retention period from environment variables or config
