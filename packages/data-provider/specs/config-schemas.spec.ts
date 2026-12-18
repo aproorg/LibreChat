@@ -1608,7 +1608,17 @@ describe('interfaceSchema', () => {
     expect(interfaceSchema.parse({})).not.toHaveProperty('generalChatRetention');
   });
 
-  it.each([0, 8761, '2160', null])(
+  it.each([13152, 87600])('accepts long retention periods: %s hours', (hours) => {
+    expect(
+      interfaceSchema.parse({
+        retentionMode: RetentionMode.ALL,
+        temporaryChatRetention: hours,
+        generalChatRetention: hours,
+      }),
+    ).toMatchObject({ temporaryChatRetention: hours, generalChatRetention: hours });
+  });
+
+  it.each([0, 87601, '2160', null])(
     'rejects invalid general retention: %s',
     (generalChatRetention) => {
       expect(interfaceSchema.safeParse({ generalChatRetention }).success).toBe(false);
