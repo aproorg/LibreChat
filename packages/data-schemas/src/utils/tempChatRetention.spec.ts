@@ -68,7 +68,7 @@ describe('tempChatRetention', () => {
     it('should enforce maximum retention period', () => {
       const config: Partial<AppConfig> = {
         interfaceConfig: {
-          temporaryChatRetention: 10000,
+          temporaryChatRetention: 100000,
         },
       };
       const result = getTempChatRetentionHours(config?.interfaceConfig);
@@ -129,6 +129,14 @@ describe('tempChatRetention', () => {
       expect(
         createChatExpirationDate({ retentionMode: RetentionMode.ALL, generalChatRetention: 2160 }),
       ).toEqual(new Date(now + 2160 * 3600000));
+    });
+
+    it('keeps an 18-month general retention without clamping it', () => {
+      const now = Date.now();
+      jest.spyOn(Date, 'now').mockReturnValue(now);
+      expect(
+        createChatExpirationDate({ retentionMode: RetentionMode.ALL, generalChatRetention: 13152 }),
+      ).toEqual(new Date(now + 13152 * 3600000));
     });
   });
 
