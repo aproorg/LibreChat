@@ -73,8 +73,8 @@ import type { CheckAccessParams } from '../middleware/access';
 import type { GetProjectFiles } from '../projects/resources';
 import type { CodeContextEntry } from '~/files/code/priming';
 import type { MCPToolAlias } from '~/tools/classification';
-import type { CodeExecutionContext } from './execution';
 import type { OpenIDRequest } from '~/auth/openid/types';
+import type { CodeExecutionContext } from './execution';
 import type { AgentExecutionContext } from './runtime';
 import type { Access } from '~/access';
 import {

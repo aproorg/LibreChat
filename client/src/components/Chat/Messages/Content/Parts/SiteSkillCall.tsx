@@ -127,7 +127,7 @@ export default function SiteSkillCall({
   const result = useMemo(() => parseOutput(output), [output]);
   const errorCode = result && 'errorCode' in result ? result.errorCode : null;
 
-  const { showCode, toggleCode, expandStyle, expandRef, phase, hasOutput } = useToolCallState({
+  const { showCode, toggleCode, expandRef, phase, hasOutput } = useToolCallState({
     initialProgress,
     isSubmitting,
     output,
@@ -149,10 +149,7 @@ export default function SiteSkillCall({
   if (skills.length >= SEARCH_CAP) {
     searchDoneText = localize('com_ui_site_skill_found_capped', { count: SEARCH_CAP });
   } else if (skills.length > 0) {
-    searchDoneText = localize(
-      skills.length === 1 ? 'com_ui_site_skill_found_one' : 'com_ui_site_skill_found',
-      { count: skills.length },
-    );
+    searchDoneText = localize('com_ui_site_skill_found', { count: skills.length });
   }
   const finishedKey = kind ? `com_ui_site_skill_${kind}_finished` : 'com_ui_site_skill_default';
   const doneText =
@@ -188,7 +185,7 @@ export default function SiteSkillCall({
           isExpanded={showCode}
         />
       </div>
-      <div style={expandStyle}>
+      <div className="part-expand" data-expanded={showCode ? 'true' : 'false'}>
         <div className="overflow-hidden" ref={expandRef}>
           {result && !errorCode && (
             <div

@@ -3245,7 +3245,7 @@
   "com_ui_site_skill_cause_save": "Saved",
   "com_ui_site_skill_cause_upload": "Uploaded",
   "com_ui_site_skill_empty": "No skills found",
-  "com_ui_site_skill_found": "Found {{count}} skills",
+  "com_ui_site_skill_found_other": "Found {{count}} skills",
   "com_ui_site_skill_found_capped": "Found {{count}}+ skills",
   "com_ui_site_skill_found_one": "Found {{count}} skill",
   "com_ui_site_skill_error_generic": "The skills site could not complete this request",

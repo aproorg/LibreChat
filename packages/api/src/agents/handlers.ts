@@ -56,13 +56,13 @@ import type {
   BackgroundToolWakeupRegistration,
   PendingBackgroundCompletionControls,
 } from './backgroundCompletion';
-import type { ScheduleMCPExecution } from '~/schedules/authorization/execution';
 import type {
   SiteSkillClient,
   SiteSkillCopyDeps,
   SiteSkillRefresh,
   SiteSkillReadToolName,
 } from '~/skills/site';
+import type { ScheduleMCPExecution } from '~/schedules/authorization/execution';
 import type { SkillFileRecord, PrimeSkillFilesResult } from './skillFiles';
 import type { InterruptibleToolBatchRequest } from './steering/tools';
 import type { ToolExecutionIdentity } from '~/telemetry/tools';
@@ -7627,7 +7627,10 @@ export function createToolExecuteHandler(handlerOptions: ToolExecuteOptions): Ev
                           } else if (isSiteSkillReadTool(tc.name)) {
                             return handleSiteSkillCall(tc, tc.name, options, req);
                           } else if (
-                            Object.prototype.hasOwnProperty.call(SITE_SKILL_MANAGE_HANDLERS, tc.name)
+                            Object.prototype.hasOwnProperty.call(
+                              SITE_SKILL_MANAGE_HANDLERS,
+                              tc.name,
+                            )
                           ) {
                             return handleSiteSkillManageCall(tc, options, req);
                           } else if (tc.name === SITE_SKILL_TOOLS.activate) {
