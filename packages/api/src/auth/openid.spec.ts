@@ -1,5 +1,4 @@
 import mongoose, { Types } from 'mongoose';
-import { ErrorTypes } from 'librechat-data-provider';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import { ErrorTypes, SystemRoles } from 'librechat-data-provider';
 import { logger, tenantStorage, createMethods, createModels } from '@librechat/data-schemas';

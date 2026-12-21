@@ -29,7 +29,7 @@ const site = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-const cache = { get: jest.fn(), delete: jest.fn() };
+const cache = { get: jest.fn(), set: jest.fn(), delete: jest.fn() };
 let mongoServer: MongoMemoryServer;
 let methods: AllMethods;
 const userId = new Types.ObjectId();
@@ -49,6 +49,7 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   cache.get.mockReset().mockResolvedValue(undefined);
+  cache.set.mockReset().mockResolvedValue(true);
   cache.delete.mockReset().mockResolvedValue(true);
   await mongoose.connection.dropDatabase();
   await mongoose.models.Skill.init();
@@ -105,7 +106,9 @@ const states = async () => {
   };
   return { ...user.skillStates };
 };
-const copies = () => mongoose.models.Skill.find({ source: 'site' }).lean();
+/** A deleted skill stays as a tombstone (`deletingAt`) until cleanup; it is not a live copy. */
+const copies = () =>
+  mongoose.models.Skill.find({ source: 'site', deletingAt: { $exists: false } }).lean();
 
 describe('activateSiteSkill', () => {
   // wrong version caught: storing the copy but never flipping skillStates, or flipping it without updateUser (stale auth cache)

@@ -1975,7 +1975,7 @@ describe('resolveSubagents', () => {
         primaryConfig: rootConfigs[0],
         rootConfigs,
         allowedProviders: new Set(),
-        modelsConfig: { openai: ['gpt-4o'] },
+        getEndpointModels: jest.fn(async () => ({ openai: ['gpt-4o'] })),
         loadTools: jest.fn(),
         resourceType: options.resourceType,
         subagentsAvailable: options.subagentsAvailable ?? true,

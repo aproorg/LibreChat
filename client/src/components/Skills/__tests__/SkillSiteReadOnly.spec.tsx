@@ -46,6 +46,7 @@ jest.mock('@librechat/client', () => ({
   ),
   TooltipAnchor: ({ render: content }: { render: React.ReactNode }) => content,
   useToastContext: () => ({ showToast: jest.fn() }),
+  useRemScale: () => 1,
 }));
 
 jest.mock('react-vtree', () => ({ FixedSizeTree: () => null }), { virtual: true });

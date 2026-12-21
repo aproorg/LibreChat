@@ -28,7 +28,7 @@ const siteSkillId = z
   .min(1)
   .transform((id) => id as SiteSkillId);
 
-type Schema<T> = z.ZodType<T, z.ZodTypeDef, unknown>;
+type Schema<T> = z.ZodType<T>;
 
 export type SiteSkillFile = { path: string; content: string; binary: boolean };
 export type SiteSkillSharing =
