@@ -1,11 +1,11 @@
 import { useMemo } from 'react';
 import { ScrollText } from 'lucide-react';
+import { parseJsonField } from '@librechat/chat';
+import { TOOL_ROW_CLASSES } from '@librechat/chat/components';
+import { toolPanelSpacingClassName } from '@librechat/chat/react';
 import type { PartMetadata } from 'librechat-data-provider';
 import ProgressText from '~/components/Chat/Messages/Content/ProgressText';
-import { toolPanelSpacingClassName } from '../disclosure';
 import useToolCallState from './useToolCallState';
-import parseJsonField from './parseJsonField';
-import { TOOL_ROW_CLASSES } from '../rows';
 import { useLocalize } from '~/hooks';
 import { cn } from '~/utils';
 
@@ -178,7 +178,7 @@ export default function SiteSkillCall({
           icon={
             <ScrollText
               className={cn(
-                'size-4 shrink-0 text-text-secondary',
+                'text-text-secondary size-4 shrink-0',
                 phase === 'running' && 'animate-pulse',
               )}
               aria-hidden="true"
@@ -194,7 +194,7 @@ export default function SiteSkillCall({
             <div
               className={cn(
                 toolPanelSpacingClassName,
-                'overflow-hidden rounded-lg border border-border-light bg-surface-secondary p-4 text-xs text-text-primary',
+                'border-border-light bg-surface-secondary text-text-primary overflow-hidden rounded-lg border p-4 text-xs',
               )}
             >
               {versions?.length === 0 && <div>{localize('com_ui_site_skill_no_versions')}</div>}
@@ -238,7 +238,7 @@ export default function SiteSkillCall({
                         href={skill.url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="ml-auto text-text-secondary underline"
+                        className="text-text-secondary ml-auto underline"
                       >
                         {localize('com_ui_site_skill_open')}
                       </a>
@@ -247,7 +247,7 @@ export default function SiteSkillCall({
                 ))}
               </ul>
               {kind === 'search' && skills.length >= SEARCH_CAP && (
-                <div className="mt-2 text-text-secondary">
+                <div className="text-text-secondary mt-2">
                   {localize('com_ui_site_skill_capped', { 0: SEARCH_CAP })}
                 </div>
               )}

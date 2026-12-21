@@ -2789,6 +2789,7 @@ describe('setSkillState', () => {
     const indexKey = `${AUTH_USER_DOC_BY_ID_PREFIX}:${user._id}`;
     const cache = {
       get: jest.fn().mockResolvedValue(['auth-cache-key-a']),
+      set: jest.fn().mockResolvedValue(true),
       delete: jest.fn().mockResolvedValue(true),
     };
     const withCache = createUserMethods(mongoose, { getCache: jest.fn().mockReturnValue(cache) });

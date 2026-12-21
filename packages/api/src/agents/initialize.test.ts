@@ -76,6 +76,7 @@ function build(session?: Record<string, unknown>, config: object = {}, tools: st
   });
   const db: InitializeAgentDbMethods = {
     getFiles: jest.fn().mockResolvedValue([]),
+    getProjectFiles: jest.fn().mockResolvedValue([]),
     getConvoFiles: jest.fn().mockResolvedValue([]),
     updateFilesUsage: jest.fn().mockResolvedValue([]),
     getUserKey: jest.fn().mockResolvedValue('user-1'),

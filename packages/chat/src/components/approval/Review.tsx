@@ -37,7 +37,10 @@ type ApprovalPreviewKind = ReturnType<typeof buildApprovalPreview>['kind'];
 const isSkillCard = (kind: ApprovalPreviewKind) =>
   kind === 'skill_update' || kind === 'skill_share' || kind === 'skill_restore';
 
-const KIND_LABELS: Record<Exclude<ApprovalPreviewKind, 'skill_update' | 'skill_share' | 'skill_restore'>, string> = {
+const KIND_LABELS: Record<
+  Exclude<ApprovalPreviewKind, 'skill_update' | 'skill_share' | 'skill_restore'>,
+  string
+> = {
   command: 'com_ui_proposed_command',
   create: 'com_ui_proposed_contents',
   edit: 'com_ui_proposed_replacements',
