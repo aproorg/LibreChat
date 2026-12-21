@@ -34,7 +34,7 @@ export default function ResourceParameterField() {
         >
           {localize('com_ui_mcp_send_resource_parameter')}
         </label>
-        <p id="oauth_send_resource_parameter_hint" className="text-xs text-text-secondary">
+        <p id="oauth_send_resource_parameter_hint" className="text-text-secondary text-xs">
           {localize('com_ui_mcp_send_resource_parameter_hint')}
         </p>
       </div>

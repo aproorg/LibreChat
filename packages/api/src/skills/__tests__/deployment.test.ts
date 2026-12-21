@@ -698,6 +698,8 @@ describe('createDeploymentSkillMethods', () => {
     const visibleId = new Types.ObjectId();
     const nextId = new Types.ObjectId();
     const dbAuthor = new Types.ObjectId();
+    // Deployment skills take their updatedAt from the file's mtime (now), so these DB rows must
+    // stay newer than any real clock; a past date makes the deployment row sort first.
     const hiddenSkill = {
       _id: hiddenId,
       name: 'analysis-kit',
@@ -705,7 +707,7 @@ describe('createDeploymentSkillMethods', () => {
       author: dbAuthor,
       version: 1,
       fileCount: 0,
-      updatedAt: new Date('2026-12-03T00:00:00.000Z'),
+      updatedAt: new Date('2099-12-03T00:00:00.000Z'),
     };
     const visibleSkill = {
       _id: visibleId,
@@ -714,7 +716,7 @@ describe('createDeploymentSkillMethods', () => {
       author: dbAuthor,
       version: 1,
       fileCount: 0,
-      updatedAt: new Date('2026-12-02T00:00:00.000Z'),
+      updatedAt: new Date('2099-12-02T00:00:00.000Z'),
     };
     const nextSkill = {
       _id: nextId,
@@ -723,7 +725,7 @@ describe('createDeploymentSkillMethods', () => {
       author: dbAuthor,
       version: 1,
       fileCount: 0,
-      updatedAt: new Date('2026-12-01T00:00:00.000Z'),
+      updatedAt: new Date('2099-12-01T00:00:00.000Z'),
     };
     const visibleCursor = encodeTestCursor({
       _id: visibleId,
