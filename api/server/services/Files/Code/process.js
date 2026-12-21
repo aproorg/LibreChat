@@ -55,7 +55,14 @@ const {
   mergeFileConfig,
   mergeCodeEnvRef,
   getEndpointFileConfig,
+  CODE_ENVIRONMENT_ADMISSION_MAX_MS,
 } = require('librechat-data-provider');
+
+/** A sandbox session runs one call at a time, so a file-tool `/exec` (read_file text
+ * or image, write) queues behind the bash call already running in it. A fixed 15 s
+ * gave up while the sandbox was still on that call; wait as long as Code API admits
+ * a request, plus the short command itself. The run's abort signal still cancels. */
+const SANDBOX_EXEC_TIMEOUT_MS = CODE_ENVIRONMENT_ADMISSION_MAX_MS + 15000;
 const { filterFilesByAgentAccess } = require('~/server/services/Files/permissions');
 const { getFiles, updateFile, claimCodeFile, commitCodeFile } = require('~/models');
 const { getStrategyFunctions } = require('~/server/services/Files/strategies');
@@ -1035,7 +1042,7 @@ async function readSandboxFile({
       },
       httpAgent: codeServerHttpAgent,
       httpsAgent: codeServerHttpsAgent,
-      timeout: 15000,
+      timeout: SANDBOX_EXEC_TIMEOUT_MS,
     });
   } catch (error) {
     logAxiosError({
@@ -1515,7 +1522,7 @@ async function execSandboxImageChunk({
           },
           httpAgent: codeServerHttpAgent,
           httpsAgent: codeServerHttpsAgent,
-          timeout: 15000,
+          timeout: SANDBOX_EXEC_TIMEOUT_MS,
           signal,
         });
       },
@@ -1609,7 +1616,7 @@ async function writeSandboxFile({
       },
       httpAgent: codeServerHttpAgent,
       httpsAgent: codeServerHttpsAgent,
-      timeout: 15000,
+      timeout: SANDBOX_EXEC_TIMEOUT_MS,
     });
     const result = response?.data ?? {};
     if (result.stderr && (result.stdout == null || result.stdout === '')) {
