@@ -405,6 +405,19 @@ describe('validated inference extension adapter seam', () => {
     },
   );
 
+  it.each(['custom', 'anthropic', 'google'])(
+    'keeps an admin streamUsage on the client and out of the request body in %s mode',
+    (mode) => {
+      const { llmConfig } = getOpenAIConfig(
+        'test-key',
+        { ...options(mode), inferenceParameters: {}, addParams: { streamUsage: true } },
+        'gateway',
+      );
+      expect(llmConfig).toHaveProperty('streamUsage', true);
+      expect(llmConfig.modelKwargs).not.toHaveProperty('streamUsage');
+    },
+  );
+
   it('does not accept raw model kwargs but preserves trusted admin wire kwargs', () => {
     const result = getOpenAIConfig(
       'test-key',

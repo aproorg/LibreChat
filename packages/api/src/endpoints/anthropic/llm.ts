@@ -112,6 +112,7 @@ export const knownAnthropicParams: Set<string> = new Set([
   'anthropicVersion',
   'anthropicApiUrl',
   'defaultHeaders',
+  'streamUsage',
 ]);
 
 /**
