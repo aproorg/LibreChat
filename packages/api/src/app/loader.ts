@@ -55,6 +55,8 @@ export interface CustomConfigLoaderOptions {
 
 const CONFIG_DIGEST_LENGTH = 12;
 
+const warnedAllowedAddressDrops = new Set<string>();
+
 /** Keys are unique within an object, and code-unit order does not vary by locale. */
 function sortKeys(_key: string, value: unknown): unknown {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
@@ -377,9 +379,12 @@ export function createCustomConfigLoader({
         customConfig.modelSpecs = result.data.modelSpecs;
       }
       for (const drop of resolveConfigAllowedAddresses(customConfig, process.env)) {
-        logger.warn(
-          `[allowedAddresses] Dropped ${drop.path} entry ${drop.entry}: ${ALLOWED_ADDRESS_DROP_MESSAGES[drop.reason]}`,
-        );
+        const message = `[allowedAddresses] Dropped ${drop.path} entry ${drop.entry}: ${ALLOWED_ADDRESS_DROP_MESSAGES[drop.reason]}`;
+        /** Config reloads repeat the same drops; one warning per process is enough. */
+        if (!warnedAllowedAddressDrops.has(message)) {
+          warnedAllowedAddressDrops.add(message);
+          logger.warn(message);
+        }
       }
 
       if (printConfig) {
