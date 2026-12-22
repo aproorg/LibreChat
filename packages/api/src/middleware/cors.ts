@@ -1,11 +1,11 @@
 import type { RequestHandler } from 'express';
 
-/** Paths that may receive credentialed cross-origin calls, matched on segment boundaries. */
-const REFRESH_PATH = '/api/auth/refresh';
+/** Paths that may receive credentialed cross-origin calls; prefixes match on segment boundaries. */
+const EXACT_PATHS = ['/api/auth/refresh', '/api/permissions/search-principals'];
 const PREFIXES = ['/api/skills', '/api/permissions/skill'];
 
 const inScope = (path: string) =>
-  path === REFRESH_PATH ||
+  EXACT_PATHS.includes(path) ||
   PREFIXES.some((prefix) => path === prefix || path.startsWith(`${prefix}/`));
 
 /**
