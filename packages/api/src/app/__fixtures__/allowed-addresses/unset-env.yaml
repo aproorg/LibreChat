@@ -1,0 +1,5 @@
+version: 1.3.17
+cache: true
+webSearch:
+  allowedAddresses:
+    - '${WARN_ONCE_TEST_UNSET_ADDRESS}'

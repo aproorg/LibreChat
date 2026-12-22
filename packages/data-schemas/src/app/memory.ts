@@ -9,6 +9,9 @@ const hasValidAgent = (agent: TMemoryConfig['agent']) =>
   (('id' in agent && !!agent.id) ||
     ('provider' in agent && 'model' in agent && !!agent.provider && !!agent.model));
 
+/** Config reloads call `loadMemoryConfig` often; one warning per process is enough. */
+let warnedImplicitAgent = false;
+
 const isDisabled = (config?: TMemoryConfig | TCustomConfig['memory']) =>
   !config || config.disabled === true;
 
@@ -16,7 +19,8 @@ export function loadMemoryConfig(config: TCustomConfig['memory']): TMemoryConfig
   if (!config) return undefined;
   if (isDisabled(config)) return config as TMemoryConfig;
 
-  if (hasValidAgent(config.agent) && config.agent?.enabled == null) {
+  if (hasValidAgent(config.agent) && config.agent?.enabled == null && !warnedImplicitAgent) {
+    warnedImplicitAgent = true;
     logger.warn(
       '[memory] Agent config detected without explicit `enabled: true`. Automatic memory extraction is now opt-in. Add `memory.agent.enabled: true` to keep automatic memory updates.',
     );

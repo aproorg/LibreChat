@@ -413,3 +413,37 @@ describe('createCustomConfigLoader filters', () => {
     expect(error).not.toHaveBeenCalled();
   });
 });
+
+describe('createCustomConfigLoader allowedAddresses drops', () => {
+  const originalConfigPath = process.env.CONFIG_PATH;
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+    if (originalConfigPath === undefined) {
+      delete process.env.CONFIG_PATH;
+    } else {
+      process.env.CONFIG_PATH = originalConfigPath;
+    }
+  });
+
+  it('warns about a dropped entry once, not on every reload', async () => {
+    const warn = jest.spyOn(logger, 'warn').mockImplementation(() => logger);
+    jest.spyOn(logger, 'info').mockImplementation(() => logger);
+    delete process.env.WARN_ONCE_TEST_UNSET_ADDRESS;
+    process.env.CONFIG_PATH = path.join(
+      __dirname,
+      '__fixtures__',
+      'allowed-addresses',
+      'unset-env.yaml',
+    );
+
+    await createLoader()(false, { mode: 'startup' });
+    await createLoader()(false, { mode: 'reload' });
+    await createLoader()(false, { mode: 'reload' });
+
+    const drops = warn.mock.calls.filter(([message]) =>
+      String(message).includes('WARN_ONCE_TEST_UNSET_ADDRESS'),
+    );
+    expect(drops).toHaveLength(1);
+  });
+});
