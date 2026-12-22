@@ -9577,10 +9577,31 @@ describe('AgentClient - titleConvo', () => {
     });
 
     it.each([
-      ['temporary request', { body: { isTemporary: true } }, true],
-      ['stored temporary conversation', { resolvedConversation: { isTemporary: true } }, true],
-      ['ordinary conversation', { body: {} }, false],
-    ])(
+      ['temporary request', { body: { isTemporary: true } }],
+      ['stored temporary conversation', { resolvedConversation: { isTemporary: true } }],
+    ])('reads memories but never extracts new ones for a %s', async (_name, requestFields) => {
+      Object.assign(mockReq, requestFields);
+      mockCheckAccess.mockResolvedValue(true);
+      mockInitializeAgent.mockClear();
+      mockCreateMemoryProcessor.mockClear();
+      mockGetFormattedMemories.mockResolvedValue({
+        withKeys: 'keyed',
+        withoutKeys: 'values',
+        totalTokens: 1,
+      });
+      client = new AgentClient(mockOptions);
+
+      await expect(client.useMemory()).resolves.toEqual({
+        withKeys: 'keyed',
+        withoutKeys: 'values',
+      });
+
+      expect(mockInitializeAgent).not.toHaveBeenCalled();
+      expect(mockCreateMemoryProcessor).not.toHaveBeenCalled();
+      expect(client.processMemory).toBeUndefined();
+    });
+
+    it.each([['ordinary conversation', { body: {} }, false]])(
       'forwards the request tracing policy for a %s',
       async (_name, requestFields, isTemporary) => {
         Object.assign(mockReq, requestFields);
@@ -9615,7 +9636,8 @@ describe('AgentClient - titleConvo', () => {
       },
     );
 
-    it.each([false, true])(
+    /** Temporary chats never reach the processor, so only the ordinary case runs here. */
+    it.each([false])(
       'applies policy through useMemory, the real processor, and Run.create (temporary=%s)',
       async (isTemporary) => {
         const { Run } = require('@librechat/agents');
