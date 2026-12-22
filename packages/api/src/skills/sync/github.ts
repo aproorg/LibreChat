@@ -1686,9 +1686,22 @@ async function syncSource(params: {
     });
     const discoveredSkills = discoverSkills(treeEntries, source);
     if (source.type === 's3') {
-      // A feed that yields nothing must fail the run, never empty the mirror.
+      // A feed that yields nothing must fail the run, never empty the mirror. With no
+      // mirror to protect, an empty feed is just a company that has shared no skills yet.
       if (discoveredSkills.length === 0) {
-        throw new SkillSyncError('S3_EMPTY_FEED', 'The s3 plugin feed contains no skills');
+        const mirrored = await deps.listSkillsBySource({ source: PROVIDER, sourceId: source.id });
+        if (mirrored.length > 0) {
+          throw new SkillSyncError('S3_EMPTY_FEED', 'The s3 plugin feed contains no skills');
+        }
+        return deps.upsertStatus(
+          makeStatusInput({
+            source,
+            status: 'succeeded',
+            startedAt,
+            finishedAt: new Date(),
+            counts,
+          }),
+        );
       }
     } else {
       assertConfiguredPathsExist(treeEntries, source);
