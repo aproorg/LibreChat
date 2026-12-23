@@ -3345,7 +3345,9 @@ class AgentClient extends BaseClient {
     const memoryAgentId = getMemoryAgentId(this.options.agent);
     this.processMemory = undefined;
 
-    if (!isMemoryAgentEnabled(memoryConfig)) {
+    /** A temporary chat may read memories but must not leave any behind, so the
+     *  automatic extraction agent is never set up for it. */
+    if (!isMemoryAgentEnabled(memoryConfig) || isTemporaryTurn(this.options.req)) {
       try {
         const { withKeys, withoutKeys } = await getRequestMemories({
           req: this.options.req,
