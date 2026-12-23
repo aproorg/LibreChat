@@ -1,5 +1,5 @@
 const express = require('express');
-const { isValidMemoryKey } = require('@librechat/data-schemas');
+const { isValidMemoryKey, createMemoryExpirationDate } = require('@librechat/data-schemas');
 const {
   countTokens,
   generateCheckAccess,
@@ -243,6 +243,7 @@ router.post('/', createMemoryMiddleware, async (req, res) => {
       value: value.trim(),
       tokenCount,
       agentId,
+      expiredAt: createMemoryExpirationDate(req.config?.interfaceConfig),
     });
 
     if (!result.ok) {
@@ -376,6 +377,8 @@ router.patch('/:key', updateMemoryMiddleware, async (req, res) => {
         value,
         tokenCount,
         agentId,
+        expiredAt:
+          existingMemory.expiredAt ?? createMemoryExpirationDate(req.config?.interfaceConfig),
       });
 
       if (!createResult.ok) {
@@ -393,6 +396,7 @@ router.patch('/:key', updateMemoryMiddleware, async (req, res) => {
         value,
         tokenCount,
         agentId,
+        expiredAt: createMemoryExpirationDate(req.config?.interfaceConfig),
       });
 
       if (!result.ok) {

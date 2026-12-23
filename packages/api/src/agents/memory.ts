@@ -1,9 +1,9 @@
 /** Memories */
 import { z } from 'zod';
-import { logger } from '@librechat/data-schemas';
 import { tool } from '@librechat/agents/langchain/tools';
 import { Run, Providers, GraphEvents } from '@librechat/agents';
 import { HumanMessage } from '@librechat/agents/langchain/messages';
+import { logger, createMemoryExpirationDate } from '@librechat/data-schemas';
 import {
   Tools,
   MemoryScope,
@@ -638,6 +638,17 @@ export async function isMemoryToolAllowed({
   }
 }
 
+/** Adds the retention deadline, computed at write time, to each `setMemory` call. */
+function withMemoryExpiry(
+  setMemory: MemoryMethods['setMemory'],
+  interfaceConfig: AppConfig['interfaceConfig'],
+): MemoryMethods['setMemory'] {
+  return (params) => {
+    const expiredAt = createMemoryExpirationDate(interfaceConfig);
+    return setMemory(expiredAt ? { ...params, expiredAt } : params);
+  };
+}
+
 /**
  * Builds an inline memory tool instance for the event-driven executor, applying
  * the full opt-in + permission + config gate. Returns `null` when the call is
@@ -726,7 +737,7 @@ export async function buildInlineMemoryTool({
   return createMemoryTool({
     userId,
     agentId: memoryAgentId,
-    setMemory: memoryMethods.setMemory,
+    setMemory: withMemoryExpiry(memoryMethods.setMemory, req.config?.interfaceConfig),
     validKeys,
     charLimit,
     tokenLimit,
@@ -1179,7 +1190,7 @@ export async function createMemoryProcessor({
           tokenCountsByKey,
           filters,
           instructions: finalInstructions,
-          setMemory: memoryMethods.setMemory,
+          setMemory: withMemoryExpiry(memoryMethods.setMemory, appConfig?.interfaceConfig),
           deleteMemory: memoryMethods.deleteMemory,
           user,
           primaryAgent,

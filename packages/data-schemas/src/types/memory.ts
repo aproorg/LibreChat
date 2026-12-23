@@ -10,6 +10,7 @@ export interface IMemoryEntry extends Document {
   tokenCount?: number;
   updated_at?: Date;
   tenantId?: string;
+  expiredAt?: Date;
 }
 
 export interface IMemoryEntryLean {
@@ -20,6 +21,7 @@ export interface IMemoryEntryLean {
   agentId?: string;
   tokenCount?: number;
   updated_at?: Date;
+  expiredAt?: Date;
   __v?: number;
 }
 
@@ -31,6 +33,8 @@ export interface SetMemoryParams {
   tokenCount?: number;
   /** Agent partition; omit for the shared personal pool */
   agentId?: string;
+  /** Retention deadline; written only when the entry is first inserted */
+  expiredAt?: Date;
 }
 
 export interface DeleteMemoryParams {

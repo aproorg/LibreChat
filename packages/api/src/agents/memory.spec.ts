@@ -1,10 +1,16 @@
 import { Types } from 'mongoose';
 import { Run, Providers, GraphEvents } from '@librechat/agents';
 import { AIMessage, HumanMessage } from '@librechat/agents/langchain/messages';
-import { Tools, MemoryScope, EModelEndpoint, AgentCapabilities } from 'librechat-data-provider';
+import {
+  Tools,
+  MemoryScope,
+  RetentionMode,
+  EModelEndpoint,
+  AgentCapabilities,
+} from 'librechat-data-provider';
+import type { IUser, AppConfig } from '@librechat/data-schemas';
 import type { FiltersConfig } from 'librechat-data-provider';
 import type { RuntimeProviderName } from '@librechat/agents';
-import type { IUser } from '@librechat/data-schemas';
 import type { Response } from 'express';
 import type { ServerRequest } from '~/types';
 import {
@@ -1405,4 +1411,85 @@ it('forwards generation cancellation into the automatic memory SDK run', async (
     expect.anything(),
     expect.objectContaining({ signal: controller.signal }),
   );
+});
+
+describe('memory expiry under retentionMode "all"', () => {
+  const now = new Date('2030-01-01T00:00:00.000Z');
+  const retained = { retentionMode: RetentionMode.ALL, generalChatRetention: 48 };
+  const deadline = new Date(now.getTime() + 48 * 60 * 60 * 1000);
+  const write = { key: 'preferences', value: 'likes tea' };
+
+  beforeEach(() => jest.useFakeTimers({ now, doNotFake: ['nextTick', 'setImmediate'] }));
+  afterEach(() => jest.useRealTimers());
+
+  async function writeInline(interfaceConfig?: AppConfig['interfaceConfig']) {
+    const setMemory = jest.fn().mockResolvedValue({ ok: true });
+    const req = {
+      config: {
+        interfaceConfig,
+        endpoints: {
+          [EModelEndpoint.agents]: { capabilities: [AgentCapabilities.memory] },
+        },
+        memory: { disabled: false },
+      },
+      user: { id: 'user-1', personalization: { memories: true } },
+    } as ServerRequest;
+
+    const memoryTool = await buildInlineMemoryTool({
+      toolName: 'set_memory',
+      req,
+      agent: { tools: [AgentCapabilities.memory] },
+      userId: 'user-1',
+      memoryMethods: { setMemory, deleteMemory: jest.fn(), getFormattedMemories: jest.fn() },
+      getRoleByName: jest.fn(),
+    });
+    await memoryTool?.func(write);
+
+    return setMemory;
+  }
+
+  async function writeFromProcessor(interfaceConfig?: AppConfig['interfaceConfig']) {
+    const setMemory = jest.fn().mockResolvedValue({ ok: true });
+    const [, process] = await createMemoryProcessor({
+      res: { headersSent: false, write: jest.fn() } as unknown as Response,
+      userId: 'user-1',
+      messageId: 'message-1',
+      conversationId: 'conversation-1',
+      appConfig: { interfaceConfig } as AppConfig,
+      memoryMethods: {
+        setMemory,
+        deleteMemory: jest.fn(),
+        getUserMemories: jest.fn().mockResolvedValue([]),
+        getFormattedMemories: jest.fn().mockResolvedValue({ withKeys: '', withoutKeys: '' }),
+      },
+    });
+    await process!([]);
+
+    const runCalls = (Run.create as jest.Mock).mock.calls;
+    const { tools } = runCalls[runCalls.length - 1][0].graphConfig;
+    await tools.find((t: { name: string }) => t.name === 'set_memory').func(write);
+
+    return setMemory;
+  }
+
+  it.each([
+    ['inline tool', writeInline],
+    ['processor', writeFromProcessor],
+  ])('%s stamps the write', async (_name, run) => {
+    const setMemory = await run(retained);
+
+    expect(setMemory).toHaveBeenCalledWith(
+      expect.objectContaining({ ...write, expiredAt: deadline }),
+    );
+  });
+
+  it.each([
+    ['inline tool', writeInline],
+    ['processor', writeFromProcessor],
+  ])('%s leaves the write alone without retention', async (_name, run) => {
+    const setMemory = await run(undefined);
+
+    expect(setMemory).toHaveBeenCalledTimes(1);
+    expect(setMemory.mock.calls[0][0]).not.toHaveProperty('expiredAt');
+  });
 });

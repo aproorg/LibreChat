@@ -450,6 +450,8 @@ interface:
   # Regular chat retention in hours under retentionMode: "all" (min: 1, max: 87600).
   # Defaults to the temporary chat retention policy when omitted.
   # generalChatRetention: 2160 # 90 days, independently of temporary chats
+  # Under retentionMode: "all", generalChatRetention also covers memories, counted from their first
+  # save; later edits do not move the deadline.
   # Existing stored deadlines are not migrated when these settings change.
   # Retention mode: "temporary" (default) applies expiry only to chats users mark temporary;
   # "all" applies expiry to all data types while keeping chats visible in history;

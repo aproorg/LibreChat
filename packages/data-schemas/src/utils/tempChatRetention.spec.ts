@@ -3,6 +3,7 @@ import type { AppConfig } from '~/types';
 import {
   createTempChatExpirationDate,
   createChatExpirationDate,
+  createMemoryExpirationDate,
   getTempChatRetentionHours,
   DEFAULT_RETENTION_HOURS,
   MIN_RETENTION_HOURS,
@@ -183,5 +184,33 @@ describe('tempChatRetention', () => {
       const result = createTempChatExpirationDate();
       expect(result.getTime()).toBeGreaterThan(now.getTime());
     });
+  });
+});
+
+describe('createMemoryExpirationDate', () => {
+  const HOUR = 60 * 60 * 1000;
+
+  beforeEach(() => jest.useFakeTimers({ now: new Date('2030-01-01T00:00:00.000Z') }));
+  afterEach(() => jest.useRealTimers());
+
+  it('counts generalChatRetention from now under retentionMode "all"', () => {
+    const date = createMemoryExpirationDate({
+      retentionMode: RetentionMode.ALL,
+      generalChatRetention: 48,
+      temporaryChatRetention: 1,
+    });
+
+    expect(date).toEqual(new Date(Date.now() + 48 * HOUR));
+  });
+
+  it.each([
+    undefined,
+    {},
+    { generalChatRetention: 48 },
+    { retentionMode: RetentionMode.TEMPORARY, generalChatRetention: 48 },
+    { retentionMode: RetentionMode.EPHEMERAL, generalChatRetention: 48 },
+    { retentionMode: RetentionMode.ALL, temporaryChatRetention: 1 },
+  ])('returns undefined for %p', (config) => {
+    expect(createMemoryExpirationDate(config)).toBeUndefined();
   });
 });
