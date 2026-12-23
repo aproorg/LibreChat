@@ -308,3 +308,69 @@ describe('memory partitions', () => {
     expect(await MemoryEntry.countDocuments({ userId: otherUserId })).toBe(1);
   });
 });
+
+describe('memory expiry', () => {
+  const first = new Date('2030-01-01T00:00:00.000Z');
+  const later = new Date('2031-01-01T00:00:00.000Z');
+  const stored = async (key: string) =>
+    (await MemoryEntry.findOne({ userId, key }).lean())?.expiredAt;
+
+  it.each(['setMemory', 'createMemory'] as const)('%s stamps expiredAt on insert', async (name) => {
+    await methods[name]({ userId, key: 'preference', value: 'tea', expiredAt: first });
+
+    expect(await stored('preference')).toEqual(first);
+  });
+
+  it('keeps the first deadline when setMemory updates the value', async () => {
+    await methods.setMemory({ userId, key: 'preference', value: 'tea', expiredAt: first });
+    await methods.setMemory({ userId, key: 'preference', value: 'coffee', expiredAt: later });
+
+    expect(await stored('preference')).toEqual(first);
+    expect((await methods.getUserMemories({ userId }))[0].value).toBe('coffee');
+  });
+
+  it('does not add a deadline to an existing memory', async () => {
+    await methods.setMemory({ userId, key: 'preference', value: 'tea' });
+    await methods.setMemory({ userId, key: 'preference', value: 'coffee', expiredAt: later });
+
+    expect(await stored('preference')).toBeUndefined();
+  });
+
+  it('keeps the deadline through setMemoryById, including a rename', async () => {
+    await methods.setMemory({ userId, key: 'preference', value: 'tea', expiredAt: first });
+    const [memory] = await methods.getUserMemories({ userId });
+
+    await methods.setMemoryById({ userId, id: String(memory._id), key: 'drink', value: 'mate' });
+
+    expect(await stored('drink')).toEqual(first);
+  });
+
+  it.each(['setMemory', 'createMemory'] as const)(
+    '%s writes no expiredAt field without a date',
+    async (name) => {
+      await methods[name]({ userId, key: 'preference', value: 'tea', agentId });
+
+      const raw = await MemoryEntry.collection.findOne({ userId, key: 'preference' });
+      expect(raw).not.toHaveProperty('expiredAt');
+      expect(raw?.agentId).toBe(agentId);
+    },
+  );
+
+  it('stamps each agent partition separately', async () => {
+    await methods.setMemory({ userId, key: 'preference', value: 'tea', expiredAt: first });
+    await methods.setMemory({ userId, key: 'preference', value: 'rum', agentId, expiredAt: later });
+
+    const [shared] = await methods.getUserMemories({ userId });
+    const [scoped] = await methods.getUserMemories({ userId, agentId });
+    expect(shared.expiredAt).toEqual(first);
+    expect(scoped.expiredAt).toEqual(later);
+    expect(scoped.agentId).toBe(agentId);
+  });
+
+  it('declares a TTL index on expiredAt', () => {
+    expect(MemoryEntry.schema.indexes()).toContainEqual([
+      { expiredAt: 1 },
+      expect.objectContaining({ expireAfterSeconds: 0 }),
+    ]);
+  });
+});

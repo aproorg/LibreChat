@@ -43,8 +43,13 @@ const MemoryEntrySchema: Schema<IMemoryEntry> = new Schema({
     type: String,
     index: true,
   },
+  /** Retention deadline set on first save; absent = kept forever */
+  expiredAt: {
+    type: Date,
+  },
 });
 
 MemoryEntrySchema.index({ userId: 1, agentId: 1, key: 1 });
+MemoryEntrySchema.index({ expiredAt: 1 }, { expireAfterSeconds: 0 });
 
 export default MemoryEntrySchema;

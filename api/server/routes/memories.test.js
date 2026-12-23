@@ -14,6 +14,8 @@ const mockHasCapability = jest.fn();
 const mockOpaqueUpdateById = jest.fn((_req, res) => res.status(202).json({ delegated: 'update' }));
 const mockOpaqueDeleteById = jest.fn((_req, res) => res.status(202).json({ delegated: 'delete' }));
 let mockFilters;
+let mockInterfaceConfig;
+const mockSetMemory = jest.fn();
 
 jest.mock('@librechat/api', () => ({
   countTokens: jest.fn(async () => 1),
@@ -71,7 +73,7 @@ jest.mock('~/models', () => ({
   getRoleByName: jest.fn(),
   createMemory: (...args) => mockCreateMemory(...args),
   deleteMemory: (...args) => mockDeleteMemory(...args),
-  setMemory: jest.fn(),
+  setMemory: (...args) => mockSetMemory(...args),
   setMemoryById: (...args) => mockSetMemoryById(...args),
   deleteMemoryById: (...args) => mockDeleteMemoryById(...args),
   getAgent: (...args) => mockGetAgent(...args),
@@ -86,6 +88,7 @@ jest.mock('~/server/middleware', () => ({
   configMiddleware: (req, _res, next) => {
     req.config = {
       filters: mockFilters,
+      interfaceConfig: mockInterfaceConfig,
       memory: { tokenLimit: 100, charLimit: 10000 },
     };
     next();
@@ -366,5 +369,74 @@ describe('opaque memory management routes', () => {
         user: { id: 'user-1', role: 'USER' },
       }),
     );
+  });
+});
+
+describe('memory expiry', () => {
+  const app = buildApp();
+  const now = new Date('2030-01-01T00:00:00.000Z');
+  const deadline = new Date(now.getTime() + 48 * 60 * 60 * 1000);
+  const original = new Date('2029-06-01T00:00:00.000Z');
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.useFakeTimers({ now, doNotFake: ['nextTick', 'setImmediate'] });
+    mockFilters = undefined;
+    mockInterfaceConfig = { retentionMode: 'all', generalChatRetention: 48 };
+    mockCreateMemory.mockResolvedValue({ ok: true });
+    mockDeleteMemory.mockResolvedValue({ ok: true });
+    mockSetMemory.mockResolvedValue({ ok: true });
+    mockGetUserMemories.mockResolvedValue([]);
+  });
+
+  afterEach(() => {
+    mockInterfaceConfig = undefined;
+    jest.useRealTimers();
+  });
+
+  const post = () => request(app).post('/api/memories').send({ key: 'my_key', value: 'tea' });
+  const patch = (body) =>
+    request(app)
+      .patch('/api/memories/my_key')
+      .send({ value: 'coffee', ...body });
+
+  it('stamps a created memory', async () => {
+    await post();
+
+    expect(mockCreateMemory).toHaveBeenCalledWith(expect.objectContaining({ expiredAt: deadline }));
+  });
+
+  it('passes the date on a same-key update', async () => {
+    mockGetUserMemories.mockResolvedValue([{ key: 'my_key', expiredAt: original }]);
+
+    await patch();
+
+    expect(mockSetMemory).toHaveBeenCalledWith(expect.objectContaining({ expiredAt: deadline }));
+  });
+
+  it('carries the original date through a rename', async () => {
+    mockGetUserMemories.mockResolvedValue([{ key: 'my_key', expiredAt: original }]);
+
+    await patch({ key: 'new_key' });
+
+    expect(mockCreateMemory).toHaveBeenCalledWith(
+      expect.objectContaining({ key: 'new_key', expiredAt: original }),
+    );
+  });
+
+  it('stamps a renamed memory that had no date', async () => {
+    mockGetUserMemories.mockResolvedValue([{ key: 'my_key' }]);
+
+    await patch({ key: 'new_key' });
+
+    expect(mockCreateMemory).toHaveBeenCalledWith(expect.objectContaining({ expiredAt: deadline }));
+  });
+
+  it('passes no date without retention', async () => {
+    mockInterfaceConfig = undefined;
+
+    await post();
+
+    expect(mockCreateMemory.mock.calls[0][0].expiredAt).toBeUndefined();
   });
 });

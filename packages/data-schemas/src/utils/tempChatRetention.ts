@@ -95,3 +95,17 @@ export function createChatExpirationDate(
     temporaryChatRetention: interfaceConfig.generalChatRetention,
   });
 }
+
+/** Memories expire only under `retentionMode: "all"` with an explicit `generalChatRetention`. */
+export function createMemoryExpirationDate(
+  interfaceConfig?: AppConfig['interfaceConfig'],
+): Date | undefined {
+  if (
+    interfaceConfig?.retentionMode !== RetentionMode.ALL ||
+    interfaceConfig.generalChatRetention === undefined
+  ) {
+    return undefined;
+  }
+
+  return createChatExpirationDate(interfaceConfig, false);
+}

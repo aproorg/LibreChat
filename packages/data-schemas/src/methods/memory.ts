@@ -50,6 +50,7 @@ export function createMemoryMethods(mongoose: typeof import('mongoose')): {
     value,
     tokenCount = 0,
     agentId,
+    expiredAt,
   }: t.SetMemoryParams): Promise<t.MemoryResult> {
     try {
       if (key?.toLowerCase() === 'nothing') {
@@ -66,6 +67,7 @@ export function createMemoryMethods(mongoose: typeof import('mongoose')): {
             tokenCount,
             ...(agentId ? { agentId } : {}),
             updated_at: new Date(),
+            ...(expiredAt ? { expiredAt } : {}),
           },
         },
         { upsert: true },
@@ -91,6 +93,7 @@ export function createMemoryMethods(mongoose: typeof import('mongoose')): {
     value,
     tokenCount = 0,
     agentId,
+    expiredAt,
   }: t.SetMemoryParams): Promise<t.MemoryResult> {
     try {
       if (key?.toLowerCase() === 'nothing') {
@@ -101,10 +104,13 @@ export function createMemoryMethods(mongoose: typeof import('mongoose')): {
       await MemoryEntry.findOneAndUpdate(
         { userId, key, ...partitionFilter(agentId) },
         {
-          value,
-          tokenCount,
-          ...(agentId ? { agentId } : {}),
-          updated_at: new Date(),
+          $set: {
+            value,
+            tokenCount,
+            ...(agentId ? { agentId } : {}),
+            updated_at: new Date(),
+          },
+          ...(expiredAt ? { $setOnInsert: { expiredAt } } : {}),
         },
         {
           upsert: true,
