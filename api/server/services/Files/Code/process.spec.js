@@ -2772,12 +2772,12 @@ describe('Code Process', () => {
     });
 
     describe('timeout', () => {
-      it('uses the same 15s timeout as processCodeOutput (consistent code-server SLA)', async () => {
+      it('waits out the session queue: Code API admission plus the read itself', async () => {
         mockAxios.mockResolvedValueOnce({ data: { stdout: '', stderr: '' } });
 
         await readSandboxFile({ file_path: '/mnt/data/x.txt' });
 
-        expect(mockAxios.mock.calls[0][0].timeout).toBe(15000);
+        expect(mockAxios.mock.calls[0][0].timeout).toBe(5 * 60_000 + 15000);
       });
     });
   });
@@ -2820,7 +2820,7 @@ describe('Code Process', () => {
       expect(call.data.lang).toBe('bash');
       expect(call.data.session_id).toBe('sess-prev');
       expect(call.data.files).toEqual(files);
-      expect(call.timeout).toBe(15000);
+      expect(call.timeout).toBe(5 * 60_000 + 15000);
       expect(call.httpAgent).toBe(codeServerHttpAgent);
       expect(call.httpsAgent).toBe(codeServerHttpsAgent);
       expect(result).toMatchObject({
@@ -4160,6 +4160,8 @@ describe('Code Process', () => {
 
       expect(mockAxios).toHaveBeenCalledTimes(1);
       expect(mockAxios.mock.calls[0][0].method).toBe('post');
+      /* The read queues behind the bash call running in the session; 15 s gave up on it. */
+      expect(mockAxios.mock.calls[0][0].timeout).toBe(5 * 60_000 + 15000);
     });
 
     it('does not reuse an exact artifact ref across requests', async () => {
