@@ -4492,6 +4492,21 @@ describe('createGitHubSkillSyncRunner with an s3 source', () => {
     expect(deps.createSkill).not.toHaveBeenCalled();
   });
 
+  it('succeeds quietly when the marketplace lists no plugins and nothing is mirrored', async () => {
+    const deps = await s3Deps(
+      { [KEY]: marketplace([]) },
+      { listSkillsBySource: jest.fn(async () => []) },
+    );
+    const result = await createGitHubSkillSyncRunner(deps).runOnce();
+
+    expect(result.status).toBe('completed');
+    expect(deps.upsertStatus).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status: 'succeeded', syncedSkillCount: 0 }),
+    );
+    expect(deps.deleteSkill).not.toHaveBeenCalled();
+    expect(deps.createSkill).not.toHaveBeenCalled();
+  });
+
   it('keeps existing mirrors when one plugin archive loses all its skills', async () => {
     const good = await makeZip({ 'skills/research/SKILL.md': skillMd });
     const empty = await makeZip({ 'README.md': 'x' });
