@@ -115,11 +115,13 @@ describe('URL elicitation (-32042) integration', () => {
 
   beforeEach(() => {
     // callTool calls MCPServersRegistry.getInstance() unconditionally; it is
-    // only *used* for the paths we bypass (providedConfig + no OAuth), so a bare
+    // only *used* for the paths we bypass (providedConfig + no OAuth) and the
+    // principal-visibility check a supplied config goes through, so a minimal
     // stub keeps the singleton-init requirement out of the test.
-    jest
-      .spyOn(MCPServersRegistry, 'getInstance')
-      .mockReturnValue({} as unknown as MCPServersRegistry);
+    jest.spyOn(MCPServersRegistry, 'getInstance').mockReturnValue({
+      isHiddenFromPrincipal: jest.fn().mockResolvedValue(false),
+      isAppServerConfig: jest.fn().mockResolvedValue(false),
+    } as unknown as MCPServersRegistry);
   });
 
   afterEach(async () => {
