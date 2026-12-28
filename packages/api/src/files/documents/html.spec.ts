@@ -515,6 +515,23 @@ describe('Office HTML producers', () => {
         expect(html).not.toContain('id="lc-metafiles"');
       });
 
+      test('file shell over the cap drops the map entirely', async () => {
+        const huge = { k: 'a'.repeat(_internal.OFFICE_HTML_OUTPUT_CAP) };
+        jest.spyOn(metafiles, 'extractPptxMetafileSvgs').mockResolvedValue(huge);
+        const html = await pptxToHtml(await withEmf(), { fileShell: true });
+        expect(isOfficeFileShell(html)).toBe(true);
+        expect(html).not.toContain('id="lc-metafiles"');
+        expect(Buffer.byteLength(html, 'utf-8')).toBeLessThanOrEqual(
+          _internal.OFFICE_HTML_OUTPUT_CAP,
+        );
+      });
+
+      test('file shell keeps the map when it fits', async () => {
+        const html = await pptxToHtml(await withEmf(), { fileShell: true });
+        expect(isOfficeFileShell(html)).toBe(true);
+        expect(html).toContain('id="lc-metafiles"');
+      });
+
       test('forwards injected converter and configured metafile limits', async () => {
         const toSvg = jest.fn(async () => '<svg><circle/></svg>');
         const pptx = await withEmf();
