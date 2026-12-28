@@ -3945,10 +3945,10 @@ describe('fallback text for uploads left to tools', () => {
 
   test('takes pages and characters from fallback text instead of parsing again', async () => {
     const { createFile } = require('~/models');
-    const { measurePdf, resolveUploadFallbackText } = require('@librechat/api');
+    const { measurePdf, resolveUploadFallback } = require('@librechat/api');
     useAutomaticPolicy();
     setupStoredFileUpload();
-    resolveUploadFallbackText.mockResolvedValueOnce('page one\n');
+    resolveUploadFallback.mockResolvedValueOnce({ text: 'page one\n' });
 
     const { upload } = uploadPdf();
     await upload;
